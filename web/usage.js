@@ -1,5 +1,6 @@
 import {
   $,
+  breakdownMetrics,
   button,
   covered,
   display,
@@ -20,10 +21,17 @@ import { usageTables } from "./usageTables.js";
 
 const DAY = 86400000;
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const state = { agent: "", provider: "", model: "", metric: "requests", back: 0, page: 1, pageSize: 25 };
+const state = { agent: "", provider: "", model: "", metric: "calls", back: 0, page: 1, pageSize: 25 };
+const extraMetrics = {
+  ...breakdownMetrics,
+  ...Object.fromEntries(
+    Object.entries(parts).map(([k, label]) => [k, { label, count: `${k}Records`, format: tokens }]),
+  ),
+};
 let data = null,
   spec,
   controller,
+  pendingSync,
   timer,
   activeRequest = 0;
 const renderTables = usageTables(
@@ -125,6 +133,8 @@ function notice(text, isError = false) {
 }
 function renderCards() {
   const row = data.summary;
+  // The grouped API may be the only source of outcome counts and rates.
+  const outcomes = Object.hasOwn(row, "statusRecords") ? row : rollupOutcomes(data.byAgent);
   for (const [k, m] of Object.entries(metrics)) {
     const b = $(`card-${k}`);
     b.setAttribute("aria-pressed", String(k === state.metric));
@@ -132,14 +142,27 @@ function renderCards() {
     b.title = `${m.help}\n原值 ${exact(row[k])} · 覆盖 ${exact(row[m.count])}/${exact(row.records)} 条`;
   }
   $("parts").replaceChildren();
-  for (const [k, label] of Object.entries(parts)) {
+  for (const [k, m] of Object.entries(extraMetrics)) {
     const d = el("div"),
       v = el("strong");
-    v.append(covered(tokens(row[k]), row[`${k}Records`], row.records));
-    d.append(el("span", label, "u-label"), v);
-    d.title = exact(row[k]);
+    const values = k === "successRate" ? outcomes : row;
+    v.append(covered(m.format(values[k]), values[m.count], row.records));
+    d.append(el("span", m.label, "u-label"), v);
+    d.title = m.help
+      ? `${m.help}\n样本 ${exact(values[m.count])} / ${exact(row.records)} 条记录`
+      : exact(values[k]);
     $("parts").append(d);
   }
+}
+function rollupOutcomes(groups) {
+  let statusRecords = 0;
+  let successes = 0;
+  for (const group of groups) {
+    if (!group.statusRecords || group.successRate == null) continue;
+    statusRecords += group.statusRecords;
+    successes += Math.round(group.successRate * group.statusRecords);
+  }
+  return { statusRecords, successRate: statusRecords ? successes / statusRecords : null };
 }
 function plot() {
   if (data && !$("results").hidden)
@@ -159,9 +182,9 @@ function render() {
   choices("provider", data.choices.providers);
   choices("model", data.choices.models);
   const r = data.summary;
-  const incomplete = Object.values(metrics).some((m) => r[m.count] < r.records);
   $("coverage").textContent =
-    `${timezone} · 本 Board 共筛出 ${exact(r.records)} 条用量记录，其中 ${exact(r.requestRecords)} 条可确认调用，${exact(r.legacyRecords)} 条旧版。${incomplete ? "部分覆盖：只汇总有证据的数值。" : ""}— 表示未知或无分母，显示币种 ${display.currency}（原始 USD）；日志条数包括轮次。`;
+    `${timezone} · 共 ${exact(r.records)} 条用量记录（含轮次），其中 ${exact(r.legacyRecords)} 条旧版。` +
+    `调用记录含失败和中止，确认请求另计。部分指标只汇总有证据的记录。— 表示未知或无分母。显示币种 ${display.currency}（原始 USD）。`;
   const hint =
     state.agent && !["pi", "claude", "codex"].includes(state.agent)
       ? "此 Agent 尚未接入用量采集。"
@@ -184,6 +207,19 @@ function schedule() {
     else schedule();
   }, secs * 1000);
 }
+async function syncUsage() {
+  const res = await fetch("/api/usage/sync", { method: "POST" });
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}));
+    throw new Error(`HTTP ${res.status} · ${error.error ?? "同步失败"}`);
+  }
+}
+function refreshUsage() {
+  pendingSync ??= syncUsage().finally(() => {
+    pendingSync = null;
+  });
+  return load();
+}
 async function load(quiet = false) {
   const seq = ++activeRequest;
   controller?.abort();
@@ -196,9 +232,11 @@ async function load(quiet = false) {
     b.setAttribute("aria-pressed", String(b.dataset.agent === state.agent));
   if (!quiet) {
     $("results").hidden = true;
-    notice("正在读取 Board 用量…");
+    notice(pendingSync ? "正在同步 Pi 关联子会话用量…" : "正在读取 Board 用量…");
   }
   try {
+    const syncError = pendingSync && (await pendingSync.catch((err) => err.message));
+    if (seq !== activeRequest) return;
     const request = filters();
     const res = await fetch(`/api/usage?${request.query}`, { signal: controller.signal, cache: "no-store" });
     if (!res.ok) {
@@ -208,13 +246,19 @@ async function load(quiet = false) {
     const next = await res.json();
     if (seq !== activeRequest) return;
     // Static files may update before the running Board process is upgraded.
-    if (!Array.isArray(next.logs) || !Array.isArray(next.models) || !Array.isArray(next.providers)) {
+    if (
+      !Object.hasOwn(next.summary ?? {}, "calls") ||
+      !Array.isArray(next.logs) ||
+      !Array.isArray(next.models) ||
+      !Array.isArray(next.providers)
+    ) {
       throw new Error("当前看板仍是旧版用量接口；请在任务结束后按正常部署流程载入新版本。");
     }
     data = next;
     spec = request;
     state.page = next.page;
     render();
+    if (syncError) notice(`用量同步失败（已重新查询） · ${syncError}`, true);
     $("last-sync").textContent = `上次刷新 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
   } catch (err) {
     if (seq !== activeRequest) return;
@@ -248,7 +292,8 @@ for (const [k, m] of Object.entries(metrics)) {
   b.append(el("span", `${m.label} ⓘ`, "u-label"), el("strong", "—"));
   $("cards").append(b);
 }
-state.metric = Object.hasOwn(metrics, pref("metric", "")) ? pref("metric", "requests") : "requests";
+const savedMetric = pref("metric", "calls");
+if (Object.hasOwn(metrics, savedMetric)) state.metric = savedMetric;
 state.pageSize = [10, 25, 50, 100].includes(+pref("pageSize", 25)) ? +pref("pageSize", 25) : 25;
 restore("range", "today");
 restore("chart-style", "bar");
@@ -299,7 +344,7 @@ $("later").onclick = () => {
   state.back = Math.max(0, state.back - 1);
   load();
 };
-$("sync").onclick = () => load();
+$("sync").onclick = refreshUsage;
 $("interval").onchange = () => {
   remember("interval", $("interval").value);
   schedule();
@@ -307,7 +352,8 @@ $("interval").onchange = () => {
 usageSettings(() => load());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(timer);
-  else if (+$("interval").value && state.page === 1 && !document.querySelector("dialog[open]")) load(true);
+  else if (!controller && +$("interval").value && state.page === 1 && !document.querySelector("dialog[open]"))
+    load(true);
   else schedule();
 });
 let frame;

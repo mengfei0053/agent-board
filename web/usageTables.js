@@ -1,5 +1,6 @@
 import {
   $,
+  breakdownMetrics,
   button,
   costs,
   covered,
@@ -13,7 +14,6 @@ import {
   ms,
   names,
   parts,
-  pct,
   perfHelp,
   pref,
   remember,
@@ -25,28 +25,28 @@ import {
 } from "./usageView.js";
 
 const groupCols = [
-  ["name", "名称"],
-  ["requests", "请求数", metrics.requests.help],
-  ["costUsd", "成本", metrics.costUsd.help],
-  ["tokens", "Tokens", metrics.tokens.help],
-  ["successRate", "成功率", perfHelp.successRate],
-  ["speed", "速度 ⓘ", perfHelp.speed],
-  ["firstTokenMs", "首字 ⓘ", perfHelp.firstTokenMs],
+  ["name", { label: "名称" }],
+  ["calls", metrics.calls],
+  ["requests", breakdownMetrics.requests],
+  ["failed", breakdownMetrics.failed],
+  ["successRate", breakdownMetrics.successRate],
+  ["costUsd", { ...metrics.costUsd, label: "成本" }],
+  ["tokens", { ...metrics.tokens, label: "Tokens" }],
+  ["speed", {
+    label: "速度 ⓘ",
+    help: perfHelp.speed,
+    format: (_value, row) => speed(row),
+    samples: (row) => row.measuredSamples || row.estimatedSamples,
+  }],
+  ["firstTokenMs", { label: "首字 ⓘ", help: perfHelp.firstTokenMs, format: ms, count: "firstTokenRecords" }],
 ];
-const totalFormat = { requests: exact, costUsd: money, tokens, successRate: pct, firstTokenMs: ms };
-const coverageKeys = {
-  requests: "requestRecords",
-  costUsd: "costRecords",
-  tokens: "tokenRecords",
-  successRate: "statusRecords",
-  firstTokenMs: "firstTokenRecords",
-};
 const logCols = [
   ["at", "时间 ↓"],
   ["agent", "Agent"],
   ["provider", "供应商"],
   ["model", "模型"],
   ["status", "状态"],
+  ["requests", breakdownMetrics.requests.label],
   ["input", "新增输入"],
   ["output", "输出"],
   ["cacheRead", "缓存命中"],
@@ -61,6 +61,7 @@ const logFormat = {
   at: dateTime,
   agent: (x) => names[x],
   status: (x) => statuses[x],
+  requests: exact,
   input: tokens,
   output: tokens,
   cacheRead: tokens,
@@ -76,14 +77,15 @@ const defaults = [
   "provider",
   "model",
   "status",
+  "requests",
   "input",
   "output",
   "cacheRead",
   "costUsd",
   "speed",
 ];
-const tabNames = { logs: "请求日志", providers: "供应商", models: "模型" };
-const groupSort = () => ({ key: "requests", direction: "desc" });
+const tabNames = { logs: "用量日志", providers: "供应商", models: "模型" };
+const groupSort = () => ({ key: "calls", direction: "desc" });
 function heads(table) {
   table.replaceChildren();
   return table.createTHead().insertRow();
@@ -100,12 +102,12 @@ function dimensionLabel(dim, name) {
 function detail(r) {
   const dl = el("dl");
   const fields = [
-    ["时间（记录完成）", dateTime(r.at)],
+    ["记录时间", dateTime(r.at)],
     ["Agent", names[r.agent]],
     ["供应商", r.provider],
     ["模型", r.model],
     ["统计单位", kind(r)],
-    ["可确认请求数", exact(r.requests)],
+    [breakdownMetrics.requests.label, exact(r.requests)],
     ["状态", statuses[r.status]],
     ...Object.entries(parts).map(([k, label]) => [label, exact(r[k])]),
     ["总 Tokens", exact(r.tokens)],
@@ -118,11 +120,7 @@ function detail(r) {
     ["记录来源", sources[r.source] ?? "旧版 Board 记录"],
   ];
   for (const [label, value] of fields) dl.append(el("dt", label), el("dd", value ?? "—（未知）"));
-  const note =
-    r.requests === 1
-      ? "成功率只统计状态已知的调用；首字为 Board 看见首个文本增量的延迟。"
-      : "此记录不等于一个已确认请求；轮次的结束状态、耗时不用于调用成功率或速度。";
-  $("detail-body").replaceChildren(dl, el("p", note), el("p", perfHelp.speed));
+  $("detail-body").replaceChildren(dl, el("p", perfHelp.successRate), el("p", perfHelp.speed));
   $("detail").showModal();
 }
 function logValue(r, k) {
@@ -153,8 +151,8 @@ export function usageTables(onPage, onFilter) {
   function groupTable(table, rows, dim, sort) {
     const header = heads(table),
       list = rows.map((r) => ({ ...r, name: r[dim] }));
-    for (const [key, base, help] of groupCols) {
-      const label = key === "name" ? { agent: "Agent", provider: "供应商", model: "模型" }[dim] : base;
+    for (const [key, column] of groupCols) {
+      const label = key === "name" ? { agent: "Agent", provider: "供应商", model: "模型" }[dim] : column.label;
       const th = el("th");
       th.scope = "col";
       if (sort.key === key)
@@ -167,7 +165,7 @@ export function usageTables(onPage, onFilter) {
           sort.direction = asc ? "asc" : "desc";
           render();
         },
-        (help ?? "名称") + " · 点击排序",
+        (column.help ?? column.label) + " · 点击排序",
       );
       th.append(b);
       header.append(th);
@@ -179,13 +177,13 @@ export function usageTables(onPage, onFilter) {
       const link = button(name, () => onFilter(dim, r.name), "按此项筛选全部指标和列表");
       link.className = "u-link";
       tr.insertCell().append(link);
-      for (const [k] of groupCols.slice(1)) {
-        const td = tr.insertCell(),
-          count = k === "speed" ? r.measuredSamples || r.estimatedSamples : r[coverageKeys[k]];
-        const value = k === "speed" ? speed(r) : totalFormat[k](r[k]);
+      for (const [k, column] of groupCols.slice(1)) {
+        const td = tr.insertCell();
+        const count = column.samples?.(r) ?? r[column.count];
+        const value = column.format(r[k], r);
         td.append(covered(value, count, r.records));
         td.title =
-          `${value} · 已知 ${exact(count)} / ${exact(r.records)} 条` +
+          `${value} · ${k === "successRate" ? "成功或失败" : "已知"} ${exact(count)} / ${exact(r.records)} 条` +
           (k === "tokens" ? ` · ${exact(r.tokens)} Tokens` : "");
         if (r[k] == null) td.className = "u-unknown";
       }
@@ -199,7 +197,7 @@ export function usageTables(onPage, onFilter) {
     for (const [k, label] of visible) {
       const th = el("th", label);
       th.scope = "col";
-      th.title = perfHelp[k] ?? metrics[k]?.help ?? label;
+      th.title = perfHelp[k] ?? breakdownMetrics[k]?.help ?? label;
       if (k === "at") th.setAttribute("aria-sort", "descending");
       header.append(th);
     }
@@ -222,7 +220,9 @@ export function usageTables(onPage, onFilter) {
             "查看记录明细",
           );
           b.className = "u-link";
-          td.append(b, el("small", r.source ? kind(r) : "旧版", "u-badge"));
+          let badge = r.source ? kind(r) : "旧版";
+          if (r.source === "pi.session_child") badge = "Pi 子会话";
+          td.append(b, el("small", badge, "u-badge"));
         } else {
           td.textContent = v;
           if (k === "status") td.className = "u-" + (r.status ?? "unknown");
@@ -258,7 +258,7 @@ export function usageTables(onPage, onFilter) {
       b.tabIndex = key === active ? 0 : -1;
       const n = key === "logs" ? data.summary.records : data[key].length;
       b.replaceChildren(label, el("span", exact(n), "u-badge"));
-      b.title = key === "logs" ? "日志条数（含轮次），不等于可确认请求数" : `${label}独立分组数，含未知组`;
+      b.title = key === "logs" ? "用量日志总条数，含调用记录、轮次和旧版记录" : `${label}独立分组数，含未知组`;
     }
     $("table-panel").setAttribute("aria-labelledby", "tab-" + active);
     $("table").setAttribute("aria-label", tabNames[active]);

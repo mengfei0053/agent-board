@@ -22,10 +22,22 @@ export function recordUsage(run: string, agent: AgentKind, u: RunnerUsage, at = 
     warned = true;
     return;
   }
-  const eventKey = createHash("sha256").update(u.key).digest("hex");
-  pending.push([run, eventKey, at, agent, usageLabel(u.model) ?? null, u.input, u.output, u.cacheRead, u.cacheWrite, u.total, u.costUsd, u.requests,
-    usageLabel(u.provider) ?? null, u.source ?? null, u.status ?? null, u.costSource ?? null, u.durationMs ?? null, u.firstTokenMs ?? null]);
+  pending.push(usageRow(run, agent, u, at));
   schedule(250);
+}
+
+function usageRow(run: string, agent: AgentKind, u: RunnerUsage, at: number) {
+  const eventKey = createHash("sha256").update(u.key).digest("hex");
+  return [run, eventKey, at, agent, usageLabel(u.model) ?? null, u.input, u.output, u.cacheRead, u.cacheWrite, u.total, u.costUsd, u.requests,
+    usageLabel(u.provider) ?? null, u.source ?? null, u.status ?? null, u.costSource ?? null, u.durationMs ?? null, u.firstTokenMs ?? null];
+}
+
+function insertUsage(rows: readonly (readonly unknown[])[]) {
+  return insertRows(getPool(), "usage_events", usageColumns, rows, "ON CONFLICT (run_key, event_key) DO NOTHING");
+}
+
+export function persistPiSessionUsage(sessionId: string, records: readonly { at: number; usage: RunnerUsage }[]) {
+  return insertUsage(records.map(({ at, usage }) => usageRow(`pi-child:${sessionId}`, "pi", usage, at)));
 }
 
 export async function flushUsage(): Promise<void> {
@@ -35,7 +47,7 @@ export async function flushUsage(): Promise<void> {
   if (writing) return flushUsage();
   if (!pending.length) return;
   const batch = pending.splice(0);
-  writing = insertRows(getPool(), "usage_events", usageColumns, batch, "ON CONFLICT (run_key, event_key) DO NOTHING")
+  writing = insertUsage(batch)
     .then(() => { warned = false; })
     .catch((err) => {
       // A driver error can contain SQL parameters/connection details; don't log them.

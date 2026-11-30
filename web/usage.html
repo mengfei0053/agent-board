@@ -26,7 +26,7 @@
         <span class="u-global">全局 · 跨任务</span>
       </div>
       <div>
-        <button id="sync" title="写入本 Board 的待处理用量，并重新查询">↻ 立即刷新</button
+        <button id="sync" title="同步 Pi 关联子会话和待写用量，再重新查询">↻ 立即刷新</button
         ><button id="settings" aria-haspopup="dialog">数据来源与设置</button>
       </div>
     </header>
@@ -65,7 +65,7 @@
         <section class="u-panel" aria-label="用量概览">
           <div id="cards" class="u-cards"></div>
           <div class="u-expander">
-            <button id="more" aria-expanded="false" aria-controls="parts" title="展开或收起 Token 分项">
+            <button id="more" aria-expanded="false" aria-controls="parts" title="展开或收起确认请求、失败数、成功率和 Token 分项">
               ⌄ 更多指标
             </button>
           </div>
@@ -142,11 +142,11 @@
         <h2 id="config-title">数据来源与设置</h2>
         <form method="dialog"><button aria-label="关闭设置">关闭</button></form>
       </div>
-      <h3>本 Board 运行事件</h3>
+      <h3>本 Board 的用量来源</h3>
       <p>
-        仅采 Start / Continue 的最终用量，不读取终端历史或其他工具的会话库。Pi 的 assistant
-        响应可确认调用；Claude Code result、Codex turn 是轮次汇总。Cursor、Devin、Kimi、托管 Grok
-        暂无接入的用量源。旧版记录不补猜供应商、状态或首字。
+        Pi 调用记录来自 Board Start / Continue 的 assistant 结束事件和可关联的 Pi 子会话，含失败和中止。
+        有证据的确认请求另计。Claude Code result、Codex turn 是轮次汇总。Cursor、Devin、Kimi、托管 Grok
+        暂无接入的用量源。旧版记录的未知字段显示为 —。
       </p>
       <label
         >页面自动刷新
@@ -158,7 +158,10 @@
           <option value="60">60 秒</option>
         </select></label
       >
-      <p>打开时立即查询；隐藏页面、翻看历史页或查看明细时暂停轮询。刷新不会启动任务、重扫磁盘或重建历史。</p>
+      <p>
+        Board 在启动时和运行期间定期做有界的 Pi 关联子会话导入。「立即刷新」先请求同步再查询。
+        页面打开和自动刷新只查询，隐藏页面、翻看历史页或查看明细时暂停轮询。
+      </p>
       <h3>显示币种</h3>
       <form id="display-form" class="u-filters">
         <label

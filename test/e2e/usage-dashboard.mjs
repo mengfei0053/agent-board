@@ -34,10 +34,10 @@ try {
       turn ? "codex" : "pi",
       {
         key: "final",
-        source: turn ? "codex.turn" : "pi.message_end",
+        source: turn ? "codex.turn" : i === 3 ? "pi.session_child" : "pi.message_end",
         provider: turn ? undefined : ["North", "East", "West"][i % 3],
         model: turn ? undefined : ["atlas", "quartz", "komet", "nova", "spruce"][i % 5],
-        requests: turn ? null : 1,
+        requests: turn || i === 3 ? null : 1,
         status: i % 8 === 3 ? "failed" : "success",
         input,
         output,
@@ -138,7 +138,11 @@ try {
   };
   await page.goto(`${url}/usage.html`);
   await done(32);
-  assert.match(await txt("#card-requests"), /31/);
+  assert.match(await txt("#card-calls"), /31/);
+  await page.click("#more");
+  assert.match(await txt("#parts"), /确认请求\s*30/);
+  assert.match(await txt("#parts"), /失败数\s*4/);
+  await page.click("#more");
   await shot("01-logs");
   await page.click("#tab-providers");
   assert.equal(await txt("#tab-providers .u-badge"), "4");
@@ -146,7 +150,7 @@ try {
   await page.click("#tab-models");
   assert.equal(await txt("#tab-models .u-badge"), "6");
   const heads = await page.$$eval("#table th", (nodes) => nodes.map((n) => n.textContent));
-  assert.deepEqual(heads, ["模型", "请求数 ↓", "成本", "Tokens", "成功率", "速度 ⓘ", "首字 ⓘ"]);
+  assert.deepEqual(heads, ["模型", "调用记录 ↓", "确认请求", "失败数", "成功率", "成本", "Tokens", "速度 ⓘ", "首字 ⓘ"]);
   assert.equal(await page.$eval("#table th[aria-sort]", (n) => n.getAttribute("aria-sort")), "descending");
   await shot("03-models");
   await clickText("#table th button", "模型");
@@ -174,7 +178,7 @@ try {
   await done(2);
   await page.click("#agents [data-agent=codex]");
   await done(1);
-  assert.match(await txt("#card-requests"), /—/);
+  assert.match(await txt("#card-calls"), /—/);
   assert.equal(await txt("#tab-models .u-badge"), "1");
   await page.click('#agents [data-agent=""]');
   await done(32);
@@ -194,7 +198,7 @@ try {
   await page.waitForSelector("#detail[open]");
   const detail = await txt("#detail-body");
   for (const key of [
-    "记录完成",
+    "记录时间",
     "Agent",
     "供应商",
     "模型",
@@ -272,7 +276,7 @@ try {
   fail = false;
   hold = true;
   await page.click("#sync");
-  await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("正在读取"));
+  await page.waitForFunction(() => document.querySelector("#notice").textContent.includes("正在同步"));
   for (let i = 0; !held && i < 200; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(held, "request held");
   hold = false;

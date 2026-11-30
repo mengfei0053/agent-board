@@ -1,5 +1,8 @@
 import { after, it } from "node:test";
 import assert from "node:assert/strict";
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startTestDb, stopTestDb } from "./harness.js";
 import { closePool, ensureSchema } from "../../src/db.js";
 import { recordUsage } from "../../src/usageStats.js";
@@ -71,6 +74,50 @@ it("collects Start and Continue separately, excludes stale callbacks and retains
   assert.equal(r.summary.records, 2);
   assert.equal(r.summary.tokens, 28);
   assert.equal(r.summary.requests, 2);
+});
+
+it("imports linked Pi descendants once and counts failed attempts with known outcomes", async (t) => {
+  const { createPiSessionScanner } = await import("../../src/piSessionUsage.js");
+  const root = await mkdtemp(join(tmpdir(), "board-pi-usage-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, "workspace");
+  await mkdir(dir);
+  const at = Date.UTC(2026, 3, 1, 10);
+  const line = (record: unknown) => `${JSON.stringify(record)}\n`;
+  const header = (id: string, parentSession?: string) => line({ type: "session", id, parentSession, timestamp: new Date(at).toISOString() });
+  const message = (id: string, stopReason: string, offset: number) => line({
+    type: "message", id, timestamp: new Date(at + offset).toISOString(), message: {
+      role: "assistant", stopReason, timestamp: at + offset, model: "child-model", provider: "test-provider",
+      usage: { input: stopReason === "stop" ? 4 : 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    },
+  });
+  const main = join(dir, "main.jsonl"), child = join(dir, "child.jsonl");
+  await writeFile(main, header("board-root") + message("root-only", "stop", 100));
+  await writeFile(child, header("child", main) + message("inherited", "stop", -100) + message("shared", "stop", 100));
+  const grandchild = join(dir, "grandchild.jsonl");
+  await writeFile(grandchild, header("grandchild", "child.jsonl") + message("shared", "error", 300));
+  await writeFile(join(dir, "unrelated.jsonl"), header("other") + message("outside", "stop", 100));
+  await symlink(child, join(dir, "linked.jsonl"));
+  const owners = new Set(["board-root"]);
+  const scan = createPiSessionScanner();
+  assert.equal(await scan(root, owners), 2);
+  assert.equal(await scan(root, owners), 0);
+  const aborted = message("abort", "aborted", 400);
+  await appendFile(child, aborted.slice(0, -1));
+  assert.equal(await scan(root, owners), 0);
+  await appendFile(child, "\n");
+  assert.equal(await scan(root, owners), 1);
+  // A new scanner can re-read the files without adding duplicate DB rows.
+  await createPiSessionScanner()(root, owners);
+  const r = await read(url(at, at + 1000));
+  assert.equal(r.summary.records, 3);
+  assert.equal(r.summary.calls, 3);
+  assert.equal(r.summary.requests, 1);
+  assert.equal(r.summary.failed, 1);
+  assert.equal(r.models[0].statusRecords, 2);
+  assert.equal(r.models[0].successRate, 0.5);
+  assert.deepEqual(r.logs.map((entry: { at: number }) => entry.at), [at + 400, at + 300, at + 100]);
+  assert.equal(r.logs[0].source, "pi.session_child");
 });
 
 it("rejects invalid or excessive ranges, offsets, zones and unknown agents", async () => {

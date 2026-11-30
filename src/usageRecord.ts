@@ -12,7 +12,7 @@ export type RunnerUsage = {
   requests: number | null;
   model?: string;
   provider?: string;
-  source?: "pi.message_end" | "claude.result" | "codex.turn";
+  source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn";
   status?: "success" | "failed" | "aborted";
   costSource?: "provider" | "pi-catalog" | "claude-cli";
   /** Whole response (Pi) or whole turn (Claude/Codex), never tool time used as TTFT. */

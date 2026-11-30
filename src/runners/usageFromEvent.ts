@@ -130,47 +130,51 @@ function piMessages(now: () => number) {
       return; // No writes on streaming updates.
     }
     if (ev.type !== "message_end") return;
-    const u = fields(msg.usage) ?? {};
     const id = text(msg.responseId) ?? text(msg.id) ?? text(ev.id);
     const key = messageKey(msg, id, ts, messageNumber);
-    const input = count(u.input),
-      output = count(u.output),
-      cacheRead = count(u.cacheRead),
-      cacheWrite = count(u.cacheWrite);
-    const total = count(u.totalTokens) ?? sum(input, output, cacheRead, cacheWrite);
-    const cost = fields(u.cost),
-      reported = dollars(cost?.total);
-    const costUsd = reported === 0 && cost?.totalFromProvider !== true ? null : reported;
-    const status = piStatus.get(String(msg.stopReason));
-    const costSource = cost?.totalFromProvider === true ? "provider" : "pi-catalog";
-    // Local aborts and synthetic error messages aren't evidence of a provider request.
-    const confirmed =
-      text(msg.responseId) ||
-      status === "success" ||
-      [input, output, cacheRead, cacheWrite, total, costUsd].some((n) => n !== null && n > 0);
     const durationMs = count(msg.durationMs) ?? undefined;
     const firstTokenMs =
       ts === started && first !== null && (durationMs === undefined || first <= durationMs)
         ? first
         : undefined;
     started = first = null;
-    return {
-      key: `pi:message:${key}`,
-      source: "pi.message_end",
-      model: usageLabel(msg.responseModel) ?? usageLabel(msg.model),
-      provider: usageLabel(msg.provider),
-      status,
-      durationMs,
-      firstTokenMs,
-      costSource: costUsd === null ? undefined : costSource,
-      input,
-      output,
-      cacheRead,
-      cacheWrite,
-      total,
-      costUsd,
-      requests: confirmed ? 1 : null,
-    };
+    return { ...piMessageUsage(msg, key), firstTokenMs };
+  };
+}
+
+/** Normalize a final assistant message from either Pi RPC or a child session file. */
+export function piMessageUsage(msg: Fields, key: string): RunnerUsage {
+  const u = fields(msg.usage) ?? {};
+  const input = count(u.input),
+    output = count(u.output),
+    cacheRead = count(u.cacheRead),
+    cacheWrite = count(u.cacheWrite);
+  const total = count(u.totalTokens) ?? sum(input, output, cacheRead, cacheWrite);
+  const cost = fields(u.cost),
+    reported = dollars(cost?.total);
+  const costUsd = reported === 0 && cost?.totalFromProvider !== true ? null : reported;
+  const status = piStatus.get(String(msg.stopReason));
+  const costSource = cost?.totalFromProvider === true ? "provider" : "pi-catalog";
+  // Local aborts and synthetic error messages aren't evidence of a provider request.
+  const confirmed =
+    text(msg.responseId) ||
+    status === "success" ||
+    [input, output, cacheRead, cacheWrite, total, costUsd].some((n) => n !== null && n > 0);
+  return {
+    key: `pi:message:${key}`,
+    source: "pi.message_end",
+    model: usageLabel(msg.responseModel) ?? usageLabel(msg.model),
+    provider: usageLabel(msg.provider),
+    status,
+    durationMs: count(msg.durationMs) ?? undefined,
+    costSource: costUsd === null ? undefined : costSource,
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    total,
+    costUsd,
+    requests: confirmed ? 1 : null,
   };
 }
 

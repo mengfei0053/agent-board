@@ -48,12 +48,25 @@ function baseSql(where: string) {
   )`;
 }
 
+// Pi end records with a known outcome count as attempts, even without evidence
+// of an upstream response. Turn summaries have no per-call outcome.
+const piOutcome = "source IN ('pi.message_end','pi.session_child') AND status IN ('success','failed','aborted')";
+const call = `(requests=1 OR (${piOutcome}))`;
+const outcome = `(${call} AND status IN ('success','failed'))`;
+const callCount = `SUM(CASE WHEN ${call} THEN 1 END)`;
+
 const aggregates = {
   records: "COUNT(*)",
   oldest: "MIN(occurred_ms)",
   legacyRecords: "COUNT(*)-COUNT(source)",
   requests: "SUM(requests)",
   requestRecords: "COUNT(requests)",
+  calls: callCount,
+  callRecords: `COUNT(CASE WHEN ${call} THEN 1 END)`,
+  failed: `SUM(CASE WHEN ${call} AND status IN ('success','failed','aborted') THEN CASE WHEN status='failed' THEN 1 ELSE 0 END END)`,
+  failedRecords: `COUNT(CASE WHEN ${call} AND status IN ('success','failed','aborted') THEN 1 END)`,
+  statusRecords: `COUNT(CASE WHEN ${outcome} THEN 1 END)`,
+  successRate: `1.0*COUNT(CASE WHEN ${outcome} AND status='success' THEN 1 END)/NULLIF(COUNT(CASE WHEN ${outcome} THEN 1 END),0)`,
   tokens: "SUM(total_tokens)",
   tokenRecords: "COUNT(total_tokens)",
   costUsd: "SUM(cost)",
@@ -71,9 +84,6 @@ const aggregates = {
   cacheRecords: "COUNT(cache_input)",
 };
 const performance = {
-  statusRecords: "COUNT(CASE WHEN requests=1 THEN status END)",
-  successRate:
-    "1.0*COUNT(CASE WHEN requests=1 AND status='success' THEN 1 END)/NULLIF(COUNT(CASE WHEN requests=1 THEN status END),0)",
   measuredSpeed: "1000.0*SUM(CASE WHEN gen_ms IS NOT NULL THEN output_tokens END)/NULLIF(SUM(gen_ms),0)",
   estimatedSpeed: "1000.0*SUM(CASE WHEN est_ms IS NOT NULL THEN output_tokens END)/NULLIF(SUM(est_ms),0)",
   measuredSamples: "COUNT(gen_ms)",
@@ -95,7 +105,7 @@ async function grouped(client: DatabaseClient, scope: Sql, dim: "agent" | "provi
   const sql = `${scope.sql}, ranked AS (SELECT sample.*, ROW_NUMBER() OVER (PARTITION BY ${dim} ORDER BY ttft NULLS LAST) AS rn,
     COUNT(ttft) OVER (PARTITION BY ${dim}) AS n FROM sample)
     SELECT ${dim}, ${rollup}, ${selectMetrics(performance)}, ${mid} AS median FROM ranked GROUP BY ${dim}
-    ORDER BY SUM(requests) DESC NULLS LAST, ${dim} ASC NULLS LAST`;
+    ORDER BY ${callCount} DESC NULLS LAST, ${dim} ASC NULLS LAST`;
   const { rows } = await client.query(sql, scope.values);
   return rows.map((row) => {
     const perf = numbers(row, performance);

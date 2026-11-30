@@ -45,11 +45,14 @@ export const costs = {
 };
 export const sources = {
   "pi.message_end": "Pi · message_end",
+  "pi.session_child": "Pi · 关联子会话",
   "claude.result": "Claude Code · result（轮次）",
   "codex.turn": "Codex · turn（轮次）",
 };
 export function kind(r) {
-  if (r.requests === 1) return "调用";
+  if (r.requests === 1) return "调用记录";
+  const piSource = r.source === "pi.message_end" || r.source === "pi.session_child";
+  if (piSource && Object.hasOwn(statuses, r.status)) return "调用记录";
   return ["claude.result", "codex.turn"].includes(r.source) ? "轮次" : "未确认调用";
 }
 export const exact = (n) => (n == null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 8 }));
@@ -92,11 +95,11 @@ export const metrics = {
     format: money,
     help: "USD；供应商上报、CLI 或本地单价估算的已知金额之和，不代表账单。",
   },
-  requests: {
-    label: "总请求数",
-    count: "requestRecords",
+  calls: {
+    label: "调用记录",
+    count: "callRecords",
     format: exact,
-    help: "只计可确认的模型调用。轮次、旧数据中未确认的请求不计入。",
+    help: "已确认请求及有明确结果的 Pi 调用记录（主会话和关联子会话），含失败和中止。每条只计一次。",
   },
   tokens: {
     label: "真实消耗 Tokens",
@@ -113,11 +116,26 @@ export const metrics = {
 };
 export const parts = { input: "新增输入", output: "输出", cacheWrite: "缓存写入", cacheRead: "缓存命中" };
 export const perfHelp = {
-  successRate: "成功 ÷ 状态已知的已确认调用。失败与中止计入分母，轮次及未知状态不计。",
+  successRate: "成功 ÷（成功 + 失败）。只统计有明确成功或失败结果的调用记录。中止单列。",
   speed:
     "成功调用：Σ输出 ÷ Σ生成秒数（首字至结束，≥100 Tokens）。缺首字才用 ≥200 Tokens 的全程耗时估算（≈），两类不混算；>10,000 tok/s 不计。",
   firstTokenMs:
     "成功调用从开始到首个非空文本增量的 Board 观测延迟；分组为已知样本的中位数。非 HTTP 首包；无计时为 —。",
+};
+export const breakdownMetrics = {
+  requests: {
+    label: "确认请求",
+    count: "requestRecords",
+    format: exact,
+    help: "有响应 ID、正数用量或实际完成原因等证据可确认的模型请求。",
+  },
+  failed: {
+    label: "失败数",
+    count: "failedRecords",
+    format: exact,
+    help: "状态为失败的调用记录。中止单列。",
+  },
+  successRate: { label: "成功率", count: "statusRecords", format: pct, help: perfHelp.successRate },
 };
 export function covered(value, count, records) {
   const span = el("span", value);

@@ -43,6 +43,7 @@ import {
 } from "./store.js";
 import { redactDatabaseUrl } from "./db.js";
 import { flushUsage } from "./usageStats.js";
+import { startPiSessionUsage, stopPiSessionUsage, syncPiSessionUsage } from "./piSessionUsage.js";
 import { queryUsage } from "./usageQuery.js";
 import { setUsagePrice, usagePrices } from "./usagePricing.js";
 import type {
@@ -793,6 +794,15 @@ app.get("/api/usage", async (c) => {
   catch (err) { return usageError(c, err); }
 });
 
+app.post("/api/usage/sync", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    await syncPiSessionUsage();
+    await flushUsage();
+    return c.json({ ok: true });
+  } catch (err) { return usageError(c, err); }
+});
+
 app.get("/api/usage/prices", async (c) => {
   c.header("Cache-Control", "no-store");
   try { return c.json({ prices: await usagePrices() }); }
@@ -1011,6 +1021,7 @@ app.use("/*", serveStatic({ root: webRoot }));
 async function main() {
   ensureUploadsDir();
   await initStore();
+  startPiSessionUsage();
   const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
     console.log(`agent-board http://${hostname}:${info.port}`);
     console.log(`database ${redactDatabaseUrl()}`);
@@ -1026,6 +1037,7 @@ async function main() {
       console.error("[shutdown] relay:", err);
     }
     beginDraining();
+    const piSync = stopPiSessionUsage()?.catch(() => console.warn("[usage] import failed during shutdown"));
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 2_000);
       server.close(() => {
@@ -1039,7 +1051,7 @@ async function main() {
       console.error("[shutdown] runners:", err);
     }
     try {
-      await Promise.all([flushPersist(), flushUsage()]);
+      await Promise.all([flushPersist(), flushUsage(), piSync]);
     } catch (err) {
       console.error("[db] flush on shutdown failed:", err);
     }
