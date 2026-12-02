@@ -3,7 +3,6 @@ import {
   breakdownMetrics,
   button,
   costs,
-  covered,
   dateTime,
   display,
   el,
@@ -181,7 +180,7 @@ export function usageTables(onPage, onFilter) {
         const td = tr.insertCell();
         const count = column.samples?.(r) ?? r[column.count];
         const value = column.format(r[k], r);
-        td.append(covered(value, count, r.records));
+        td.textContent = value;
         td.title =
           `${value} · ${k === "successRate" ? "成功或失败" : "已知"} ${exact(count)} / ${exact(r.records)} 条` +
           (k === "tokens" ? ` · ${exact(r.tokens)} Tokens` : "");

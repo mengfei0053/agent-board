@@ -146,12 +146,18 @@ try {
   await shot("01-logs");
   await page.click("#tab-providers");
   assert.equal(await txt("#tab-providers .u-badge"), "4");
+  assert.doesNotMatch(await txt("#table tbody"), /部分/);
   await shot("02-providers");
   await page.click("#tab-models");
   assert.equal(await txt("#tab-models .u-badge"), "6");
   const heads = await page.$$eval("#table th", (nodes) => nodes.map((n) => n.textContent));
   assert.deepEqual(heads, ["模型", "调用记录 ↓", "确认请求", "失败数", "成功率", "成本", "Tokens", "速度 ⓘ", "首字 ⓘ"]);
   assert.equal(await page.$eval("#table th[aria-sort]", (n) => n.getAttribute("aria-sort")), "descending");
+  const novaRequests = await page.$$eval("#table tbody tr", (rows) => {
+    const cell = rows.find((r) => r.cells[0].textContent === "nova").cells[2];
+    return [cell.textContent, cell.title];
+  });
+  assert.deepEqual(novaRequests, ["5", "5 · 已知 5 / 6 条"]);
   await shot("03-models");
   await clickText("#table th button", "模型");
   assert.equal(await txt("#table tbody td:first-child"), "atlas");
