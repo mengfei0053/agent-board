@@ -41,6 +41,7 @@ function claudeResult(ev: Fields): RunnerUsage | undefined {
     model,
     provider: usageLabel(ev.provider),
     status,
+    errorMessage: status === "failed" && Array.isArray(ev.errors) ? ev.errors.map(text).find(Boolean) : undefined,
     durationMs: count(ev.duration_ms) ?? undefined,
     costSource: costUsd === null ? undefined : "claude-cli",
     input,
@@ -51,6 +52,10 @@ function claudeResult(ev: Fields): RunnerUsage | undefined {
     costUsd,
     requests: null,
   };
+}
+
+function codexTurnError(ev: Fields): string | undefined {
+  return text(ev.error) ?? text(fields(ev.error)?.message) ?? text(ev.message);
 }
 
 function codexTurns(now: () => number) {
@@ -77,10 +82,12 @@ function codexTurns(now: () => number) {
       output = count(u.output_tokens),
       cached = count(u.cached_input_tokens);
     const cacheRead = cached !== null && inclusive !== null && cached > inclusive ? null : cached;
+    const failed = ev.type === "turn.failed";
     return {
       key: `codex:turn:${key}`,
       source: "codex.turn",
-      status: ev.type === "turn.failed" ? "failed" : "success",
+      status: failed ? "failed" : "success",
+      errorMessage: failed ? codexTurnError(ev) : undefined,
       durationMs,
       model: usageLabel(ev.model),
       provider: usageLabel(ev.model_provider),
@@ -166,6 +173,7 @@ export function piMessageUsage(msg: Fields, key: string): RunnerUsage {
     model: usageLabel(msg.responseModel) ?? usageLabel(msg.model),
     provider: usageLabel(msg.provider),
     status,
+    errorMessage: status === "failed" ? text(msg.errorMessage) : undefined,
     durationMs: count(msg.durationMs) ?? undefined,
     costSource: costUsd === null ? undefined : costSource,
     input,
@@ -178,7 +186,7 @@ export function piMessageUsage(msg: Fields, key: string): RunnerUsage {
   };
 }
 
-/** One parser per invocation; output excludes content, diagnostics, endpoint and auth fields. */
+/** One parser per invocation; only final usage fields and explicit failure diagnostics. */
 export function createUsageParser(kind: "claude" | "codex" | "pi", now = Date.now) {
   const parse = { claude: claudeResult, codex: codexTurns(now), pi: piMessages(now) }[kind];
   const seen = new Set<string>();

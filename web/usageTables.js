@@ -119,7 +119,17 @@ function detail(r) {
     ["记录来源", sources[r.source] ?? "旧版 Board 记录"],
   ];
   for (const [label, value] of fields) dl.append(el("dt", label), el("dd", value ?? "—（未知）"));
-  $("detail-body").replaceChildren(dl, el("p", perfHelp.successRate), el("p", perfHelp.speed));
+  const body = $("detail-body");
+  body.replaceChildren(dl, el("p", perfHelp.successRate), el("p", perfHelp.speed));
+  if (r.status === "failed") {
+    const error = el("div", undefined, "u-detail-error");
+    const heading = r.source === "claude.result" || r.source === "codex.turn" ? "轮次失败" : "请求失败";
+    error.append(
+      el("strong", heading),
+      el("div", `错误信息：${r.errorMessage || "这条记录未采集到具体错误信息。"}`),
+    );
+    body.prepend(error);
+  }
   $("detail").showModal();
 }
 function logValue(r, k) {

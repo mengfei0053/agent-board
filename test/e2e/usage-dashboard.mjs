@@ -39,6 +39,7 @@ try {
         model: turn ? undefined : ["atlas", "quartz", "komet", "nova", "spruce"][i % 5],
         requests: turn || i === 3 ? null : 1,
         status: i % 8 === 3 ? "failed" : "success",
+        errorMessage: i === 27 ? "429 Too Many Requests <b>retry later</b>" : undefined,
         input,
         output,
         cacheRead,
@@ -190,9 +191,19 @@ try {
   await done(32);
   await page.select("#status", "failed");
   await done(4);
+  await page.click("#tab-logs");
+  const errorAlert = ".u-detail-error";
+  await page.click("#table tbody tr:first-child .u-link");
+  await page.waitForSelector("#detail[open]");
+  assert.match(await txt(errorAlert), /请求失败\s+错误信息：429 Too Many Requests <b>retry later<\/b>/);
+  assert.equal(await page.$(`${errorAlert} b`), null);
+  await page.keyboard.press("Escape");
+  await page.click("#table tbody tr:nth-child(2) .u-link");
+  await page.waitForSelector("#detail[open]");
+  assert.match(await txt(errorAlert), /未采集到具体错误信息/);
+  await page.keyboard.press("Escape");
   await page.select("#status", "");
   await done(32);
-  await page.click("#tab-logs");
   await page.select("#pager select", "10");
   await done(32);
   assert.equal((await page.$$("#table tbody tr")).length, 10);
@@ -202,6 +213,7 @@ try {
   assert.notEqual(first, await txt("#table tbody td"));
   await page.click("#table tbody tr:first-child .u-link");
   await page.waitForSelector("#detail[open]");
+  assert.equal(await page.$(errorAlert), null);
   const detail = await txt("#detail-body");
   for (const key of [
     "记录时间",

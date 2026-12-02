@@ -14,6 +14,8 @@ export type RunnerUsage = {
   provider?: string;
   source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn";
   status?: "success" | "failed" | "aborted";
+  /** Explicit failure diagnostic from the same final event; sanitized before storage. */
+  errorMessage?: string;
   costSource?: "provider" | "pi-catalog" | "claude-cli";
   /** Whole response (Pi) or whole turn (Claude/Codex), never tool time used as TTFT. */
   durationMs?: number;
@@ -40,7 +42,24 @@ export const usageColumns = [
   "cost_source",
   "duration_ms",
   "first_token_ms",
+  "error_message",
 ] as const;
+
+/** Keep a short diagnostic, not stack traces, structured response bodies or common credentials. */
+export function usageErrorSummary(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const line = value.trim().split(/[\r\n]/, 1)[0];
+  const summary = line
+    .split(/\{\s*(?:"|\})|\[\s*[{"]|<!doctype\b|<html\b/i, 1)[0]
+    .replace(/[a-z][a-z\d+.-]*:\/\/[^\s<>"']+/gi, "[链接已隐藏]")
+    .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[凭据已隐藏]")
+    .replace(/\b(?:authorization|(?:x[-_])?api[-_ ]?key(?:\s+provided)?|(?:access[-_]?)?token|password|secret)\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi, "[凭据已隐藏]")
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|glpat-)[a-z\d_-]+\b|\bAKIA[A-Z0-9]{16}\b/gi, "[凭据已隐藏]")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim();
+  if (!summary) return;
+  return summary.length > 500 ? `${summary.slice(0, 500)}…` : summary;
+}
 
 /** Only identifiers, never a URL, authorization header, free text, or a connection string. */
 export function usageLabel(value: unknown): string | undefined {

@@ -469,6 +469,16 @@
   font-size: 13px;
   line-height: 1.6;
 }
+.u-detail-error {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--bad);
+  background: var(--bad-soft);
+  overflow-wrap: anywhere;
+}
+.u-detail-error strong {
+  color: var(--bad);
+}
 .usage-page dl {
   display: grid;
   grid-template-columns: minmax(72px, 1fr) 2fr;

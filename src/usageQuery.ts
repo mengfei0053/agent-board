@@ -140,6 +140,7 @@ async function logPage(client: DatabaseClient, scope: Sql, page: number, pageSiz
     client,
     { ...scope, values },
     `SELECT occurred_ms AS at, agent, provider, model, source, status, requests,
+    CASE WHEN status='failed' THEN error_message END AS "errorMessage",
     fresh_input AS input, output_tokens AS output, cache_read AS "cacheRead", cache_write AS "cacheWrite", total_tokens AS tokens,
     cost AS "costUsd", basis AS "costSource", duration_ms AS "durationMs", first_token_ms AS "firstTokenMs",
     1000.0*output_tokens/COALESCE(gen_ms,est_ms) AS speed, est_ms AS estimated

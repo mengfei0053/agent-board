@@ -88,6 +88,7 @@ it("imports linked Pi descendants once and counts failed attempts with known out
   const message = (id: string, stopReason: string, offset: number) => line({
     type: "message", id, timestamp: new Date(at + offset).toISOString(), message: {
       role: "assistant", stopReason, timestamp: at + offset, model: "child-model", provider: "test-provider",
+      errorMessage: stopReason === "error" ? "Upstream timed out" : undefined,
       usage: { input: stopReason === "stop" ? 4 : 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     },
   });
@@ -118,6 +119,8 @@ it("imports linked Pi descendants once and counts failed attempts with known out
   assert.equal(r.models[0].successRate, 0.5);
   assert.deepEqual(r.logs.map((entry: { at: number }) => entry.at), [at + 400, at + 300, at + 100]);
   assert.equal(r.logs[0].source, "pi.session_child");
+  assert.equal(r.logs[0].errorMessage, null);
+  assert.equal(r.logs[1].errorMessage, "Upstream timed out");
 });
 
 it("rejects invalid or excessive ranges, offsets, zones and unknown agents", async () => {

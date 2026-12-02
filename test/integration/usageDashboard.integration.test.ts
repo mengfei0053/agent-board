@@ -42,10 +42,13 @@ const common: RunnerUsage = {
 };
 const save = (run: string, delta: Partial<RunnerUsage>, at: number) =>
   recordUsage(run, "pi", { ...common, ...delta }, at);
-save("a", {}, base + 1);
+save("a", { errorMessage: "ignored on success" }, base + 1);
 save("a", {}, base + 5); // same run/event replay, don't move the timestamp
 save("b", { durationMs: 2300, firstTokenMs: 300, output: 400, total: 415, costUsd: 0 }, base + 2);
-save("c", { provider: "Q", status: "failed", firstTokenMs: undefined, durationMs: 1 }, base + 2);
+save("c", {
+  provider: "Q", status: "failed", firstTokenMs: undefined, durationMs: 1,
+  errorMessage: 'HTTP 429 from https://user:pass@host.test/v1?token=private; Authorization: Bearer sensitive {"body":"omit me"}\nstack trace',
+}, base + 2);
 save("d", { model: "solo", firstTokenMs: undefined, durationMs: 1000, output: 300, total: 315 }, base + 4);
 save("e", { model: "fast", durationMs: 100, firstTokenMs: 99 }, base + 5); // >10k/s excluded
 recordUsage(
@@ -122,6 +125,12 @@ it("preserves legacy values/nulls on repeated upgrades; consistent counts, weigh
   assert.equal(old.status, null);
   assert.equal(old.provider, null);
   assert.equal(old.durationMs, null);
+  assert.equal(old.errorMessage, null);
+  assert.equal(r.logs.find((p: any) => p.status === "success").errorMessage, null);
+  const message = r.logs.find((p: any) => p.status === "failed").errorMessage;
+  assert.match(message, /^HTTP 429/);
+  assert.doesNotMatch(message, /pass@|host\.test|private|sensitive|omit me|stack trace/);
+  assert.equal(JSON.stringify(r.summary).includes("HTTP 429"), false);
 });
 
 it("paginates with stable descending tie-breakers; scopes filters, choices and unknown groups", async () => {

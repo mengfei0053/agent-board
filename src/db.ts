@@ -312,6 +312,7 @@ export async function ensureSchema(): Promise<void> {
     ["usage_events", "provider", "TEXT"], ["usage_events", "source", "TEXT"],
     ["usage_events", "status", "TEXT"], ["usage_events", "cost_source", "TEXT"],
     ["usage_events", "duration_ms", "BIGINT"], ["usage_events", "first_token_ms", "BIGINT"],
+    ["usage_events", "error_message", "TEXT"],
   ]) {
     if (sqlite) {
       const { rows } = await p.query<{ name: string }>(`PRAGMA table_info(${table})`);

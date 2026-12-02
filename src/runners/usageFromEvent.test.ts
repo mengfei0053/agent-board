@@ -109,6 +109,29 @@ describe("runner usage parsers", () => {
     assert.equal(multi?.firstTokenMs, undefined); assert.equal(multi?.provider, undefined);
   });
 
+  it("uses only explicit diagnostics from final failed events", () => {
+    const end = (stopReason: string) => ({
+      type: "message_end",
+      message: { ...msg, stopReason, errorMessage: "  429 Too Many Requests  " },
+    });
+    assert.equal(createUsageParser("pi")(end("error"))?.errorMessage, "429 Too Many Requests");
+    for (const status of ["stop", "aborted"])
+      assert.equal(createUsageParser("pi")(end(status))?.errorMessage, undefined);
+    assert.equal(
+      createUsageParser("codex")({ type: "turn.failed", error: { message: "Service unavailable" } })?.errorMessage,
+      "Service unavailable",
+    );
+    assert.equal(createUsageParser("codex")({ ...turn, error: "ignore me" })?.errorMessage, undefined);
+    assert.equal(
+      createUsageParser("claude")({ ...result, is_error: true, errors: [{}, "CLI failed"] })?.errorMessage,
+      "CLI failed",
+    );
+    assert.equal(
+      createUsageParser("claude")({ ...result, is_error: true, result: "Assistant transcript" })?.errorMessage,
+      undefined,
+    );
+  });
+
   it("accepts positive Pi estimates but only a provider-confirmed zero", () => {
     for (const [cost, expected] of [[undefined, null], [{ total: 5 }, 5], [{ total: 0 }, null],
       [{ total: 5, totalFromProvider: false }, 5], [{ total: 0, totalFromProvider: true }, 0],

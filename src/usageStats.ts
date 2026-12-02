@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { insertRows } from "./databaseAdapter.js";
 import { getPool } from "./db.js";
 import type { AgentKind } from "./types.js";
-import { usageColumns, usageLabel, type RunnerUsage } from "./usageRecord.js";
+import { usageColumns, usageErrorSummary, usageLabel, type RunnerUsage } from "./usageRecord.js";
 
 const pending: unknown[][] = [];
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,7 +29,8 @@ export function recordUsage(run: string, agent: AgentKind, u: RunnerUsage, at = 
 function usageRow(run: string, agent: AgentKind, u: RunnerUsage, at: number) {
   const eventKey = createHash("sha256").update(u.key).digest("hex");
   return [run, eventKey, at, agent, usageLabel(u.model) ?? null, u.input, u.output, u.cacheRead, u.cacheWrite, u.total, u.costUsd, u.requests,
-    usageLabel(u.provider) ?? null, u.source ?? null, u.status ?? null, u.costSource ?? null, u.durationMs ?? null, u.firstTokenMs ?? null];
+    usageLabel(u.provider) ?? null, u.source ?? null, u.status ?? null, u.costSource ?? null, u.durationMs ?? null, u.firstTokenMs ?? null,
+    u.status === "failed" ? usageErrorSummary(u.errorMessage) ?? null : null];
 }
 
 function insertUsage(rows: readonly (readonly unknown[])[]) {
