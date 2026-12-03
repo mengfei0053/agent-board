@@ -12,7 +12,7 @@ export interface DatabasePool {
   end(): Promise<void>;
 }
 
-const JSON_COLUMNS = new Set(["attachments", "worktree", "settings", "thinking_efforts"]);
+const JSON_COLUMNS = new Set(["attachments", "followups", "worktree", "settings", "thinking_efforts"]);
 
 /** One connection with exclusive leases: standalone queries cannot enter another caller's transaction. */
 export class SqlitePool implements DatabasePool {

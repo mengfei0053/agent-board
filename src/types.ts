@@ -137,6 +137,7 @@ export type Task = {
   sideJobs?: SideJob[];
   /** Files attached at create time */
   attachments?: TaskAttachment[];
+  followups?: { id: string; prompt: string }[];
   /** Set when this task was created inside a board-owned git worktree. */
   worktree?: TaskWorktree;
 };

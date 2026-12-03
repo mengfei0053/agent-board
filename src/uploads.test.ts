@@ -82,10 +82,12 @@ describe("uploadNameReferenced", () => {
     const names = collectUploadRefs([
       {
         prompts: [{ prompt: "see /uploads/cont.png" }],
+        followups: [{ prompt: "![image](/uploads/pending.png)" }],
         outputs: [{ text: "saved /uploads/hist.pdf" }],
       },
     ]);
     assert.equal(names.has("cont.png"), true);
+    assert.equal(names.has("pending.png"), true);
     assert.equal(names.has("hist.pdf"), true);
     assert.equal(uploadNameReferenced("hist.pdf", [
       { outputs: [{ text: "saved /uploads/hist.pdf" }] },

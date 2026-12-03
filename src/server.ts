@@ -15,9 +15,13 @@ import {
   continueTask,
   createAndStart,
   createDraft,
+  deleteFollowup,
+  dispatchFollowup,
+  enqueueFollowup,
   moveTask,
   removeTasks,
   presentBoardTask,
+  resumeSucceededFollowups,
   beginDraining,
   isDraining,
   shutdownManager,
@@ -152,10 +156,12 @@ function errorJson(c: Context, err: unknown, fallback = 400) {
   return c.json({ error: msg }, status as 400);
 }
 
-async function readJsonObject(c: Context): Promise<Record<string, unknown>> {
+async function readJsonObject(c: Context, allowEmpty = false): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
-    body = await c.req.json();
+    const raw = await c.req.text();
+    if (allowEmpty && !raw.trim()) return {};
+    body = JSON.parse(raw);
   } catch {
     throw new HttpError(400, "invalid JSON body");
   }
@@ -616,40 +622,33 @@ app.post("/api/tasks/:id/archive", async (c) => {
   }
 });
 
+function parseDispatchOptions(body: Record<string, unknown>) {
+  for (const key of ["kind", "sessionId", "cwd", "workspaceId"]) {
+    if (key in body) throw new HttpError(400, `${key} cannot be changed when continuing a task`);
+  }
+  const model = "model" in body
+    ? requireString(body, "model", { required: true, max: MAX_MODEL_CHARS })
+    : undefined;
+  const thinkingEffort = body.thinkingEffort != null
+    ? requireString(body, "thinkingEffort", { max: 32 }).trim()
+    : undefined;
+  return { model, thinkingEffort };
+}
+
 app.post("/api/tasks/:id/continue", async (c) => {
   let prompt: string | undefined;
   let model: string | undefined;
   let thinkingEffort: string | undefined;
   let attachments: TaskAttachment[] | undefined;
   try {
-    const raw = await c.req.text();
-    if (raw.trim()) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return c.json({ error: "invalid JSON body" }, 400);
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return c.json({ error: "body must be an object" }, 400);
-      }
-      const body = parsed as Record<string, unknown>;
-      for (const key of ["kind", "sessionId", "cwd", "workspaceId"]) {
-        if (key in body) throw new HttpError(400, `${key} cannot be changed when continuing a task`);
-      }
-      if (body.prompt != null) {
-        prompt = requireString(body, "prompt", { max: MAX_PROMPT_CHARS });
-      }
-      if ("model" in body) {
-        model = requireString(body, "model", { required: true, max: MAX_MODEL_CHARS });
-      }
-      if ("thinkingEffort" in body && body.thinkingEffort != null) {
-        thinkingEffort = requireString(body, "thinkingEffort", { max: 32 }).trim();
-      }
-      if ("attachments" in body && body.attachments != null) {
-        const parsedAttachments = normalizeAttachmentsInput(body.attachments);
-        if (parsedAttachments.length) attachments = parsedAttachments;
-      }
+    const body = await readJsonObject(c, true);
+    ({ model, thinkingEffort } = parseDispatchOptions(body));
+    if (body.prompt != null) {
+      prompt = requireString(body, "prompt", { max: MAX_PROMPT_CHARS });
+    }
+    if (body.attachments != null) {
+      const parsedAttachments = normalizeAttachmentsInput(body.attachments);
+      if (parsedAttachments.length) attachments = parsedAttachments;
     }
   } catch (err) {
     return errorJson(c, err);
@@ -682,6 +681,38 @@ app.post("/api/tasks/:id/steer", async (c) => {
     return taskMutationError(c, err);
   }
 });
+
+app.post("/api/tasks/:id/followups", async (c) => {
+  try {
+    const body = await readJsonObject(c);
+    const prompt = requireString(body, "prompt", { required: true, max: MAX_PROMPT_CHARS });
+    const task = await enqueueFollowup(c.req.param("id"), prompt);
+    return c.json({ task });
+  } catch (err) {
+    return taskMutationError(c, err);
+  }
+});
+
+app.delete("/api/tasks/:id/followups/:followupId", async (c) => {
+  try {
+    const task = await deleteFollowup(c.req.param("id"), c.req.param("followupId"));
+    return c.json({ task });
+  } catch (err) {
+    return taskMutationError(c, err);
+  }
+});
+
+for (const mode of ["steer", "continue"] as const) {
+  app.post(`/api/tasks/:id/followups/:followupId/${mode}`, async (c) => {
+    try {
+      const { model, thinkingEffort } = parseDispatchOptions(await readJsonObject(c, true));
+      const task = await dispatchFollowup(c.req.param("id"), c.req.param("followupId"), mode, model, thinkingEffort);
+      return c.json({ task });
+    } catch (err) {
+      return taskMutationError(c, err);
+    }
+  });
+}
 
 app.get("/api/events", (c) => {
   return streamSSE(c, async (stream) => {
@@ -1021,6 +1052,7 @@ app.use("/*", serveStatic({ root: webRoot }));
 async function main() {
   ensureUploadsDir();
   await initStore();
+  resumeSucceededFollowups();
   startPiSessionUsage();
   const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
     console.log(`agent-board http://${hostname}:${info.port}`);

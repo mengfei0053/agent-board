@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Runner } from "./runners/types.js";
+import type { Runner, RunnerHooks } from "./runners/types.js";
 import { runners } from "./runners/index.js";
 import {
   clearHandlesForTests,
   createDraft,
+  dispatchFollowup,
+  enqueueFollowup,
   moveTask,
+  resumeSucceededFollowups,
   startTask,
   steerTask,
 } from "./manager.js";
@@ -116,6 +119,67 @@ describe("task operation lock and fresh runs", () => {
     const lines = readLogTail(draft.id, 50);
     assert.equal(lines.some((l) => l.includes("old-continue")), false);
     assert.ok(lines.some((l) => l.includes('"start"')));
+  });
+
+  it("drains durable followups FIFO once per successful run without a browser", async () => {
+    const hooks: RunnerHooks[] = [];
+    const sent: string[] = [];
+    runners.pi = {
+      start(_task, callbacks, opts) {
+        hooks.push(callbacks);
+        if (opts?.continuePrompt) sent.push(opts.continuePrompt);
+        callbacks.onStatus({ status: "running" });
+        return { stop() {} };
+      },
+    };
+    const { id } = await createDraft({ kind: "pi", workspaceId, prompt: "initial" });
+    await startTask(id);
+    await enqueueFollowup(id, "first");
+    const { followups } = await enqueueFollowup(id, "second");
+    hooks[0]!.onStatus({ status: "blocked" });
+    assert.deepEqual(sent, []);
+    await assert.rejects(dispatchFollowup(id, followups![0]!.id, "steer"), /不支持/);
+    hooks[0]!.onStatus({ status: "succeeded" });
+    hooks[0]!.onStatus({ status: "succeeded" }); // stale runner callback
+    await assert.rejects(dispatchFollowup(id, followups![0]!.id, "continue"), /已不存在/);
+    assert.deepEqual(sent, ["first"]);
+    assert.deepEqual(getTask(id)?.followups, followups!.slice(1));
+    hooks[1]!.onStatus({ status: "succeeded" });
+    await new Promise<void>((done) => setImmediate(done));
+    assert.deepEqual(sent, ["first", "second"]);
+    assert.deepEqual(getTask(id)?.followups, []);
+    assert.deepEqual(getTask(id)?.prompts?.map(p => p.prompt), ["initial", "first", "second"]);
+  });
+
+  it("resumes a persisted successful queue but leaves a failed task for manual retry", async () => {
+    const sent: string[] = [];
+    runners.pi = {
+      start(_task, hooks, opts) {
+        sent.push(opts!.continuePrompt!);
+        hooks.onStatus({ status: "failed" });
+        return { stop() {} };
+      },
+    };
+    const task = await createDraft({ kind: "pi", workspaceId, prompt: "initial" });
+    upsertTask({ ...task, status: "succeeded", followups: [{ id: "a", prompt: "one" }, { id: "b", prompt: "two" }] });
+    resumeSucceededFollowups();
+    resumeSucceededFollowups();
+    await new Promise<void>((done) => setImmediate(done));
+    assert.deepEqual(sent, ["one"]);
+    assert.equal(getTask(task.id)?.status, "failed");
+    assert.deepEqual(getTask(task.id)?.followups, [{ id: "b", prompt: "two" }]);
+    await dispatchFollowup(task.id, "b", "continue");
+    assert.deepEqual(sent, ["one", "two"]);
+  });
+
+  it("keeps the queued prompt retryable when a runner cannot launch", async () => {
+    const task = await createDraft({ kind: "pi", workspaceId, prompt: "initial" });
+    const followups = [{ id: "a", prompt: "retry me" }];
+    upsertTask({ ...task, status: "stopped", followups });
+    runners.pi = { start() { throw new Error("launch failed"); } };
+    await assert.rejects(dispatchFollowup(task.id, "a", "continue"), /launch failed/);
+    assert.equal(getTask(task.id)?.status, "failed");
+    assert.deepEqual(getTask(task.id)?.followups, followups);
   });
 
   it("rejects start when cwd is no longer an allowed directory", async () => {

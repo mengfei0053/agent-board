@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { startTestDb, stopTestDb } from "./harness.js";
 import { closePool, databaseKind, ensureSchema, getPool } from "../../src/db.js";
+import { disableMemoryStoreForTests, flushPersist, getTask, initStore, listTasks, upsertTask } from "../../src/store.js";
 
 before(async () => { await startTestDb(); await ensureSchema(); });
 after(async () => { await closePool(); await stopTestDb(); });
@@ -71,4 +72,38 @@ test("rollback is atomic and parent deletion cascades without deleting retained 
   }
   assert.equal((await getPool().query("SELECT * FROM model_history")).rowCount, 1);
   assert.ok(["sqlite", "postgres"].includes(databaseKind()));
+});
+
+test("store migrates legacy tasks and restores ordered followups after reopening", async () => {
+  const db = getPool();
+  await db.query("ALTER TABLE tasks DROP COLUMN followups");
+  await db.query(`INSERT INTO tasks (id,title,kind,cwd,prompt,status,created_at,updated_at)
+    VALUES ('legacy','old task','pi','/tmp','prompt','draft',$1,$1)`, [at]);
+  await initStore();
+  const legacy = getTask("legacy");
+  assert.ok(legacy);
+  assert.equal(legacy.followups, undefined);
+
+  const first = { id: "first", prompt: "继续\n检查 'a'" };
+  const second = { id: "second", prompt: "下一步" };
+  const task = upsertTask({ ...legacy, id: "with-followups", followups: [first] });
+  await flushPersist();
+  const stored = () => getPool().query("SELECT followups FROM tasks WHERE id = $1", [task.id]);
+  assert.deepEqual((await stored()).rows, [{ followups: [first] }]);
+
+  const updated = [second, first];
+  upsertTask({ ...task, followups: updated });
+  await flushPersist();
+  await closePool();
+  disableMemoryStoreForTests(); // Discard cached tasks without deleting the database.
+  await initStore();
+  assert.deepEqual(getTask(task.id)?.followups, updated);
+  assert.deepEqual(listTasks(task.workspaceId).find((t) => t.id === task.id)?.followups, updated);
+
+  upsertTask({ ...task, followups: [] });
+  await flushPersist();
+  assert.deepEqual((await stored()).rows, [{ followups: [] }]);
+  upsertTask({ ...task, followups: undefined });
+  await flushPersist();
+  assert.deepEqual((await stored()).rows, [{ followups: null }]);
 });

@@ -136,6 +136,7 @@ export type UploadRefSource = {
   prompt?: string;
   output?: string;
   prompts?: { prompt?: string }[] | undefined;
+  followups?: { prompt?: string }[] | undefined;
   outputs?: { text?: string }[] | undefined;
 };
 
@@ -150,6 +151,7 @@ export function collectUploadRefs(tasks: Iterable<UploadRefSource>): Set<string>
       t.prompt,
       t.output,
       ...(t.prompts || []).map((p) => p.prompt),
+      ...(t.followups || []).map((f) => f.prompt),
       ...(t.outputs || []).map((o) => o.text),
     ];
     for (const text of texts) {

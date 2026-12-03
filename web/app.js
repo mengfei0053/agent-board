@@ -53,14 +53,11 @@ const continueModelHint = document.getElementById("continue-model-hint");
 const continueModelDropdown = document.getElementById("continue-model-dropdown");
 const continueModelClear = document.getElementById("continue-model-clear");
 const continueThinkingEffort = document.getElementById("continue-thinking-effort");
-let continuingTaskId = null;
 const continueHint = document.getElementById("continue-hint");
 const continueError = document.getElementById("continue-error");
 const followupQueueEl = document.getElementById("followup-queue");
-/** @type {Map<string, string[]>} Messages typed while a task is still running. */
-const followupQueues = new Map();
-/** @type {Set<string>} Tasks whose queued follow-up is being sent. */
-const followupDraining = new Set();
+/** Prevent overlapping prompt mutations for one task, including across modal opens. */
+const pendingPromptActions = new Set();
 const createQuickPromptsEl = document.getElementById("create-quick-prompts");
 const continueQuickPromptsEl = document.getElementById("continue-quick-prompts");
 /** @type {{ id: string, label: string, content: string }[]} */
@@ -95,6 +92,7 @@ const workspaces = new Map();
 /** @type {Set<string>} */
 const selected = new Set();
 let selectedId = null;
+let detailGeneration = 0;
 /** @type {string|null} */
 let selectedWorkspaceId = localStorage.getItem("agent-board.workspaceId") || null;
 /** In-memory log buffer for the open detail (not mounted in main detail DOM). */
@@ -1311,7 +1309,8 @@ function bindLaneDropTargets() {
 }
 
 async function moveToLane(id, lane) {
-  if (lane === "todo" && !agentEnabled(tasks.get(id)?.kind)) return;
+  const cached = tasks.get(id);
+  if (lane === "todo" && !agentEnabled(cached?.kind)) return;
   const res = await fetch(`/api/tasks/${id}/move`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1323,10 +1322,10 @@ async function moveToLane(id, lane) {
     return;
   }
   if (data.task) {
-    tasks.set(data.task.id, data.task);
+    const latest = acceptTaskSnapshot(data.task, cached);
     renderList();
-    if (selectedId === id && !detailModal.classList.contains("hidden")) {
-      paintDetail(data.task);
+    if (latest && selectedId === id && !detailModal.classList.contains("hidden")) {
+      paintDetail(latest);
     }
   }
 }
@@ -1548,23 +1547,16 @@ function clearContinuePrompt() {
 
 const MAX_FOLLOWUP_QUEUE = 5;
 let lastFollowupSig = "";
-/** @type {{ taskId: string, index: number } | null} */
-let sendingFollowup = null;
 
 function taskIsActive(task) {
   return Boolean(task && ["queued", "running", "blocked"].includes(task.status));
 }
 
-function followupsOf(taskId) {
-  return followupQueues.get(taskId) || [];
-}
-
-function renderFollowupQueue(taskId) {
+function renderFollowupQueue(task) {
   if (!followupQueueEl) return;
-  const items = taskId ? followupsOf(taskId) : [];
-  const sendingKey =
-    sendingFollowup && sendingFollowup.taskId === taskId ? String(sendingFollowup.index) : "";
-  const sig = `${taskId || ""}\0${sendingKey}\0${items.join("\x1f")}`;
+  const items = task?.followups || [];
+  const disabled = pendingPromptActions.has(task?.id) || task?.status === "archived";
+  const sig = JSON.stringify([task?.id, disabled, items]);
   if (!items.length) {
     lastFollowupSig = "";
     followupQueueEl.replaceChildren();
@@ -1577,8 +1569,7 @@ function renderFollowupQueue(taskId) {
   }
   lastFollowupSig = sig;
   followupQueueEl.replaceChildren();
-  const busy = Boolean(sendingFollowup && sendingFollowup.taskId === taskId);
-  for (const [index, text] of items.entries()) {
+  for (const [index, { id, prompt }] of items.entries()) {
     const item = document.createElement("li");
     item.className = "followup-item";
     const order = document.createElement("span");
@@ -1586,60 +1577,28 @@ function renderFollowupQueue(taskId) {
     order.textContent = `待办 ${index + 1}`;
     const body = document.createElement("span");
     body.className = "followup-text";
-    body.textContent = text;
+    body.textContent = prompt;
     const actions = document.createElement("div");
     actions.className = "followup-actions";
     const send = document.createElement("button");
     send.type = "button";
     send.className = "secondary followup-send";
-    send.dataset.followupIndex = String(index);
+    send.dataset.followupId = id;
     send.setAttribute("aria-label", "发送至当前会话，不打断任务");
     send.title = "发送至当前会话，不打断任务";
-    send.disabled = busy;
-    send.textContent = busy && sendingFollowup?.index === index ? "发送中…" : "发送至当前会话";
+    send.disabled = disabled;
+    send.textContent = "发送至当前会话";
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "secondary secondary-danger followup-remove";
-    remove.dataset.followupIndex = String(index);
+    remove.dataset.followupId = id;
     remove.setAttribute("aria-label", "删除待办");
     remove.title = "删除待办";
-    remove.disabled = busy;
+    remove.disabled = disabled;
     remove.textContent = "删除待办";
     actions.append(send, remove);
     item.append(order, body, actions);
     followupQueueEl.append(item);
-  }
-}
-
-function queueFollowup(taskId, text) {
-  const prompt = String(text || "").trim();
-  if (!taskId || !prompt) return { ok: false, reason: "empty" };
-  const current = followupsOf(taskId);
-  if (current.length >= MAX_FOLLOWUP_QUEUE) {
-    return {
-      ok: false,
-      reason: "limit",
-      error: `待办下一轮提示词最多 ${MAX_FOLLOWUP_QUEUE} 条`,
-    };
-  }
-  const next = current.concat(prompt);
-  followupQueues.set(taskId, next);
-  if (selectedId === taskId) renderFollowupQueue(taskId);
-  return { ok: true };
-}
-
-function removeFollowup(taskId, index) {
-  const next = followupsOf(taskId).filter((_, i) => i !== index);
-  if (next.length) followupQueues.set(taskId, next);
-  else followupQueues.delete(taskId);
-  if (selectedId === taskId) {
-    if (continueError && !continueError.hidden && continueError.textContent?.includes("最多")) {
-      continueError.hidden = true;
-      continueError.textContent = "";
-    }
-    renderFollowupQueue(taskId);
-    const task = tasks.get(taskId);
-    if (task) paintDetail(task);
   }
 }
 
@@ -2038,11 +1997,9 @@ async function saveDetailTitleEdit() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || res.statusText || "保存失败");
-    const current = tasks.get(id) || task;
-    const updated = data.task
-      ? { ...current, ...data.task, title: data.task.title }
-      : { ...current, title: nextTitle };
-    tasks.set(id, updated);
+    const current = tasks.get(id);
+    if (!current) return;
+    const updated = acceptTaskSnapshot(data.task || { ...current, title: nextTitle }, task);
     cancelDetailTitleEdit();
     if (selectedId === id) paintDetail(updated);
     renderList();
@@ -2053,7 +2010,28 @@ async function saveDetailTitleEdit() {
   }
 }
 
+// A GET or mutation can finish after a newer task_upsert. On a timestamp tie,
+// keep an intervening update rather than restoring the request's old snapshot.
+function acceptTaskSnapshot(task, atRequest = tasks.get(task.id)) {
+  const current = tasks.get(task.id);
+  if (current !== atRequest && (!current || !(task.updatedAt > current.updatedAt))) return current;
+  if (current && task.updatedAt < current.updatedAt) return current;
+  const next = mergeBoardTask(current, task);
+  // Queue membership/order comes from the summary; keep full immutable prompts
+  // already fetched for those IDs instead of replacing them with clipped text.
+  if (task.boardSummary && current?.followups?.length && task.followups) {
+    next.followups = task.followups.map((item) => {
+      const full = current.followups.find((prev) => prev.id === item.id);
+      return full && full.prompt.length >= item.prompt.length ? full : item;
+    });
+  }
+  tasks.set(task.id, next);
+  return next;
+}
+
 async function openDetail(id) {
+  const generation = ++detailGeneration;
+  const cached = tasks.get(id);
   selectedId = id;
   selectedLogLines = [];
   selectedLogCount = 0;
@@ -2065,18 +2043,21 @@ async function openDetail(id) {
   clearContinuePrompt();
   applyQuickPromptsToUi();
   detailModal.classList.remove("hidden");
+  if (cached) paintDetail(cached);
   const res = await fetch(`/api/tasks/${id}`);
   if (!res.ok) return;
   const data = await res.json();
-  tasks.set(id, data.task);
+  if (generation !== detailGeneration || data.task?.id !== id) return;
+  const latest = acceptTaskSnapshot(data.task, cached);
+  if (!latest) return;
   selectedLogCount = Number(data.logLineCount) || 0;
   // Intentionally ignore data.log — raw log stays out of the main detail DOM.
-  paintDetail(data.task);
+  paintDetail(latest);
   renderList();
 }
 
 function canContinue(task) {
-  return agentEnabled(task.kind) && !["draft", "queued", "running"].includes(task.status);
+  return agentEnabled(task.kind) && task.status !== "draft" && !taskIsActive(task);
 }
 
 function metaItem(k, v, wide = false, opts = {}) {
@@ -2480,8 +2461,8 @@ function paintDetail(task) {
 
   const showContinue = canContinue(task);
   continueRow.hidden = task.status === "draft" || !agentEnabled(task.kind);
-  const submitting = continuingTaskId === task.id;
-  const queued = followupsOf(task.id);
+  const submitting = pendingPromptActions.has(task.id);
+  const queued = task.followups || [];
   continueBtn.hidden = continueRow.hidden;
   continueBtn.disabled = !showContinue || submitting;
   continueBtn.textContent = queued.length ? `继续任务（待办 ${queued.length}/${MAX_FOLLOWUP_QUEUE}）` : "继续任务";
@@ -2495,7 +2476,7 @@ function paintDetail(task) {
     continueThinkingEffort.disabled = isBot || !canContinue(task) || submitting;
   }
   if (continueModel.disabled) continueModelPicker.closeDropdown();
-  renderFollowupQueue(task.id);
+  renderFollowupQueue(task);
   continueModel.placeholder = task.model ? `留空沿用 ${task.model}` : "留空沿用当前模型";
   continueModelHint.textContent = !task.sessionId
     ? "缺少原会话，不能在保留上下文的情况下切换模型。"
@@ -2511,7 +2492,7 @@ function paintDetail(task) {
         ? `将续会话 ${task.sessionId}`
         : "无原会话：仅携带初始提示词和本轮指令重新执行，不恢复历史上下文"
       : queued.length
-        ? `任务运行中。已添加 ${queued.length}/${MAX_FOLLOWUP_QUEUE} 条待办下一轮提示词，结束后将按顺序继续`
+        ? `任务运行中。已添加 ${queued.length}/${MAX_FOLLOWUP_QUEUE} 条待办下一轮提示词，成功后将按顺序继续`
         : `任务运行中。输入内容后按回车，作为待办下一轮提示词（最多 ${MAX_FOLLOWUP_QUEUE} 条）`;
 }
 
@@ -2572,6 +2553,7 @@ function closeDetail() {
   closeMetaViewer();
   detailModal.classList.add("hidden");
   selectedId = null;
+  detailGeneration++;
   selectedLogLines = [];
   selectedLogCount = 0;
   lastOutputSig = "";
@@ -2768,7 +2750,7 @@ async function submitCreateTask() {
     formError.textContent = data.error || res.statusText;
     return;
   }
-  tasks.set(data.task.id, data.task);
+  acceptTaskSnapshot(data.task);
   clearPendingAttachments();
   closeCreate();
   renderWorkspaces();
@@ -2799,15 +2781,16 @@ stopBtn.addEventListener("click", async () => {
     scheduleRenderList();
     schedulePaintDetail(optimistic);
   }
+  const cached = tasks.get(id);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 8000);
   try {
     const res = await fetch(`/api/tasks/${id}/stop`, { method: "POST", signal: ac.signal });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.task) {
-      tasks.set(data.task.id, data.task);
+      const latest = acceptTaskSnapshot(data.task, cached);
       scheduleRenderList();
-      if (selectedId === id) schedulePaintDetail(data.task);
+      if (latest && selectedId === id) schedulePaintDetail(latest);
     } else if (!res.ok) {
       console.warn("stop failed", data.error || res.statusText);
     }
@@ -2854,164 +2837,56 @@ deleteBtn.addEventListener("click", async () => {
   if (warn) window.alert(warn);
 });
 
-/** @param {{ prompt?: string, model?: string }} body */
-async function postContinue(id, body) {
-  const res = await fetch(`/api/tasks/${id}/continue`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
-}
-
 function showContinueError(id, err) {
   if (selectedId !== id || !continueError) return;
   continueError.hidden = false;
   continueError.textContent = err?.message || "继续任务失败，请重试";
 }
 
-/** @param {{ prompt: string }} body */
-async function postSteer(id, body) {
-  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/steer`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 404 && !data.error) {
-      throw new Error("后端服务尚未重启加载新接口，请在当前运行任务结束后重启 agent-board 服务");
-    }
-    throw new Error(data.error || res.statusText);
-  }
-  return data;
-}
-
-async function sendFollowupToSession(taskId, index) {
-  if (!taskId || !agentEnabled(tasks.get(taskId)?.kind) || sendingFollowup?.taskId === taskId) return;
-  const items = followupsOf(taskId);
-  const prompt = items[index];
-  if (!prompt) return;
-  sendingFollowup = { taskId, index };
-  if (selectedId === taskId && continueError) {
-    continueError.hidden = true;
-    continueError.textContent = "";
-  }
-  if (selectedId === taskId) renderFollowupQueue(taskId);
-  try {
-    const data = await postSteer(taskId, { prompt });
-    removeFollowup(taskId, index);
-    if (data.task) {
-      tasks.set(data.task.id, data.task);
-      renderList();
-    }
-  } catch (err) {
-    showContinueError(taskId, err);
-  } finally {
-    sendingFollowup = null;
-    if (selectedId === taskId) {
-      renderFollowupQueue(taskId);
-      const latest = tasks.get(taskId);
-      if (latest) paintDetail(latest);
-    }
-  }
-}
-
-/**
- * Send the oldest queued follow-up once the task is idle.
- * One message per finished run, so later replies stay in order.
- * @param {string} id
- */
-async function drainFollowup(id) {
-  if (followupDraining.has(id) || continuingTaskId === id || sendingFollowup?.taskId === id) return;
-  const task = tasks.get(id);
-  const queued = followupsOf(id);
-  if (!task || !queued.length || !canContinue(task)) return;
-  const prompt = queued[0];
-  followupDraining.add(id);
-  continuingTaskId = id;
-  let failed = false;
-  if (selectedId === id) {
-    continueError.hidden = true;
-    continueBtn.disabled = true;
-  }
-  try {
-    const data = await postContinue(id, { prompt });
-    removeFollowup(id, 0);
-    if (data.task) {
-      tasks.set(data.task.id, data.task);
-      renderList();
-    }
-  } catch (err) {
-    failed = true;
-    showContinueError(id, err);
-  } finally {
-    followupDraining.delete(id);
-    continuingTaskId = null;
-    const latest = tasks.get(selectedId);
-    if (latest) paintDetail(latest);
-    const cur = tasks.get(id);
-    if (!failed && cur && cur.status === "succeeded" && followupsOf(id).length) {
-      void drainFollowup(id);
-    }
-  }
-}
-
-async function handleContinueAction() {
-  if (!selectedId) return;
-  const id = selectedId;
-  const task = tasks.get(id);
-  if (!task || task.status === "draft" || !agentEnabled(task.kind)) return;
-  const typed = continuePrompt.value.trim();
-  if (taskIsActive(task) || continuingTaskId === id) {
-    const res = queueFollowup(id, typed);
-    if (!res.ok) {
-      if (res.error) showContinueError(id, new Error(res.error));
-      return;
-    }
-    if (continueError) {
-      continueError.hidden = true;
-      continueError.textContent = "";
-    }
-    continuePrompt.value = "";
-    paintDetail(tasks.get(id) || task);
-    return;
-  }
-  if (continuingTaskId) return;
-  const queued = followupsOf(id);
-  const useQueuedFirst = !typed && queued.length > 0;
-  const promptToUse = typed || (useQueuedFirst ? queued[0] : undefined);
-  const model = continueModel.disabled ? "" : continueModelPicker.commitOrRevert();
-  const effort = continueThinkingEffort && !continueThinkingEffort.disabled
-    ? continueThinkingEffort.value.trim()
-    : "";
-  const body = {
-    prompt: promptToUse,
-    model: model || undefined,
-    thinkingEffort: effort || undefined,
+function continueOptions() {
+  return {
+    model: continueModel.disabled ? undefined : continueModelPicker.commitOrRevert() || undefined,
+    thinkingEffort: continueThinkingEffort?.disabled ? undefined : continueThinkingEffort?.value || undefined,
   };
-  continuingTaskId = id;
+}
+
+async function submitPromptAction(task, path, body, submittedInput) {
+  const { id } = task;
+  if (pendingPromptActions.has(id)) return;
+  const generation = detailGeneration;
+  pendingPromptActions.add(id);
   continueError.hidden = true;
-  continueBtn.disabled = true;
-  continueModel.disabled = true;
-  if (continueThinkingEffort) continueThinkingEffort.disabled = true;
+  paintDetail(task);
   try {
-    const data = await postContinue(id, body);
-    if (useQueuedFirst) removeFollowup(id, 0);
-    if (data.task) {
-      tasks.set(data.task.id, data.task);
-      if (selectedId === id) clearContinuePrompt();
-      renderList();
-    }
+    const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/${path}`, body === undefined
+      ? { method: "DELETE" }
+      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.task?.id !== id) throw new Error(data.error || `任务更新失败 (${res.status})`);
+    acceptTaskSnapshot(data.task, task);
+    if (generation === detailGeneration && continuePrompt.value === submittedInput) clearContinuePrompt();
+    renderList();
   } catch (err) {
-    showContinueError(id, err);
+    if (generation === detailGeneration) showContinueError(id, err);
   } finally {
-    continuingTaskId = null;
-    const latest = tasks.get(selectedId);
-    if (latest) paintDetail(latest);
+    pendingPromptActions.delete(id);
+    const latest = tasks.get(id);
+    if (latest && selectedId === id) paintDetail(latest);
   }
+}
+
+function handleContinueAction() {
+  const task = tasks.get(selectedId);
+  if (!task || task.status === "draft" || !agentEnabled(task.kind) || pendingPromptActions.has(task.id)) return;
+  const input = continuePrompt.value;
+  const prompt = input.trim();
+  if (prompt && taskIsActive(task)) {
+    return submitPromptAction(task, "followups", { prompt }, input);
+  }
+  if (!canContinue(task)) return;
+  const head = !prompt && task.followups?.[0];
+  const path = head ? `followups/${encodeURIComponent(head.id)}/continue` : "continue";
+  return submitPromptAction(task, path, { ...continueOptions(), prompt: prompt || undefined }, input);
 }
 
 continueBtn.addEventListener("click", () => {
@@ -3186,19 +3061,16 @@ continuePrompt?.addEventListener("keydown", (e) => {
 });
 
 followupQueueEl?.addEventListener("click", (e) => {
-  const sendBtn = e.target?.closest?.(".followup-send");
-  if (sendBtn && selectedId) {
-    const index = Number(sendBtn.dataset.followupIndex);
-    if (Number.isInteger(index)) {
-      void sendFollowupToSession(selectedId, index);
-    }
-    return;
+  const btn = e.target.closest("button[data-followup-id]");
+  const task = tasks.get(selectedId);
+  const id = btn?.dataset.followupId;
+  if (!task || task.status === "archived" || !agentEnabled(task.kind) || !task.followups?.some((item) => item.id === id)) return;
+  const path = `followups/${encodeURIComponent(id)}`;
+  if (btn.classList.contains("followup-send")) {
+    void submitPromptAction(task, `${path}/steer`, continueOptions());
+  } else {
+    void submitPromptAction(task, path);
   }
-  const btn = e.target?.closest?.(".followup-remove");
-  if (!btn || !selectedId) return;
-  const index = Number(btn.dataset.followupIndex);
-  if (!Number.isInteger(index)) return;
-  removeFollowup(selectedId, index);
 });
 
 document.addEventListener("keydown", (e) => {
@@ -3895,26 +3767,41 @@ function scheduleDetailRefresh(id) {
   detailRefreshTimer = setTimeout(async () => {
     detailRefreshTimer = null;
     if (id !== selectedId || detailModal.classList.contains("hidden")) return;
+    const generation = detailGeneration;
+    const cached = tasks.get(id);
     try {
       const res = await fetch(`/api/tasks/${id}`);
       if (!res.ok) return;
       const data = await res.json();
-      if (!data.task || data.task.id !== selectedId) return;
-      tasks.set(id, data.task);
-      schedulePaintDetail(data.task);
+      if (generation !== detailGeneration || data.task?.id !== id) return;
+      const latest = acceptTaskSnapshot(data.task, cached);
+      if (latest) schedulePaintDetail(latest);
     } catch {
       /* keep the last full detail */
     }
   }, 300);
 }
 
+let receivedBoardSnapshot = false;
 function connectEvents() {
   const es = new EventSource("/api/events");
   es.addEventListener("hello", (ev) => {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
-    tasks.clear();
-    for (const t of data.tasks || []) tasks.set(t.id, t);
+    receivedBoardSnapshot = true;
+    const ids = new Set();
+    for (const task of data.tasks || []) {
+      ids.add(task.id);
+      acceptTaskSnapshot(task);
+    }
+    for (const id of tasks.keys()) if (!ids.has(id)) tasks.delete(id);
+    if (selectedId) {
+      const latest = tasks.get(selectedId);
+      if (latest) {
+        schedulePaintDetail(latest);
+        scheduleDetailRefresh(selectedId);
+      } else closeDetail();
+    }
     workspaces.clear();
     for (const w of data.workspaces || []) workspaces.set(w.id, w);
     ensureSelectedWorkspace();
@@ -3940,13 +3827,8 @@ function connectEvents() {
   es.addEventListener("task_upsert", (ev) => {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
-    const prev = tasks.get(data.task.id);
-    const merged = mergeBoardTask(prev, data.task);
-    tasks.set(data.task.id, merged);
+    const merged = acceptTaskSnapshot(data.task);
     scheduleRenderList();
-    if (canContinue(merged) && followupsOf(data.task.id).length) {
-      void drainFollowup(data.task.id);
-    }
     if (data.task.id === selectedId && !detailModal.classList.contains("hidden")) {
       schedulePaintDetail(merged);
       if (data.task.boardSummary && (data.task.outputTruncated || data.task.promptTruncated)) {
@@ -4028,7 +3910,9 @@ Promise.all([
 ]).then(([wsData, taskData]) => {
   workspaces.clear();
   for (const w of wsData.workspaces || []) workspaces.set(w.id, w);
-  for (const t of taskData.tasks || []) tasks.set(t.id, t);
+  if (!receivedBoardSnapshot) {
+    for (const task of taskData.tasks || []) acceptTaskSnapshot(task);
+  }
   ensureSelectedWorkspace(wsData.defaultWorkspaceId);
   renderWorkspaces();
   renderList();

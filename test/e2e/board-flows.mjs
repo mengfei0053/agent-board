@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   createState,
   createMockServer,
+  json,
   listen,
   launchBrowser,
   openWsContextMenu,
@@ -560,6 +561,8 @@ async function main() {
         await page.click("#continue-prompt");
         await page.type("#continue-prompt", `待办提示词 ${i}`);
         await page.keyboard.press("Enter");
+        await page.waitForFunction((n) => document.querySelectorAll(".followup-item").length === n
+          && document.querySelector("#continue-prompt").value === "", {}, i);
       }
       assert.equal(state.tasks.get(createdTodo.id)?.status, "queued");
       const queuedTexts = await page.$$eval("#followup-queue .followup-text", (els) =>
@@ -576,7 +579,22 @@ async function main() {
       await page.type("#continue-prompt", "待办提示词 6");
       await page.keyboard.press("Enter");
       assert.equal(await page.$$eval("#followup-queue .followup-item", (els) => els.length), 5);
+      await page.waitForSelector("#continue-error:not([hidden])");
       assert.match(await page.$eval("#continue-error", (el) => el.textContent || ""), /最多 5 条/);
+      assert.equal(await page.$eval("#continue-prompt", (el) => el.value), "待办提示词 6");
+
+      // Recreate the page, not just the modal: the only surviving queue is in the mock API.
+      await closeDetailIfOpen(page);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const openTodo = async () => {
+        const selector = `.card[data-id="${createdTodo.id}"]`;
+        await page.waitForSelector(selector);
+        await page.click(selector);
+        await page.waitForSelector("#detail-modal:not(.hidden) .followup-item");
+      };
+      await openTodo();
+      assert.deepEqual(await page.$$eval(".followup-text", els => els.map(el => el.textContent)), queuedTexts);
+      const [first, second, third] = createdTodo.followups;
 
       // Right-side buttons on each todo item: "发送至当前会话" (without interrupting task) and "删除待办"
       const actionLabels = await page.$eval("#followup-queue .followup-item", (el) => ({
@@ -587,14 +605,15 @@ async function main() {
       assert.equal(actionLabels.remove, "删除待办");
 
       // Click "删除待办" on item 2 ("待办提示词 2")
-      await page.click('#followup-queue .followup-remove[data-followup-index="1"]');
+      await page.click(`.followup-remove[data-followup-id="${second.id}"]`);
+      await page.waitForFunction(() => document.querySelectorAll(".followup-item").length === 4);
       assert.deepEqual(
         await page.$$eval("#followup-queue .followup-text", (els) => els.map((el) => el.textContent)),
         ["待办提示词 1", "待办提示词 3", "待办提示词 4", "待办提示词 5"],
       );
 
       // Click "发送至当前会话" on item 1 ("待办提示词 1") — sends to current session without interrupting task
-      await page.click('#followup-queue .followup-send[data-followup-index="0"]');
+      await page.click(`.followup-send[data-followup-id="${first.id}"]`);
       await page.waitForFunction(
         () => document.querySelectorAll("#followup-queue .followup-item").length === 3,
       );
@@ -605,8 +624,24 @@ async function main() {
         ["待办提示词 3", "待办提示词 4", "待办提示词 5"],
       );
 
+      // Archived items are read-only except for an explicit continue of the stored head.
       await closeDetailIfOpen(page);
-      console.log("[e2e-board] E6 database model picker, thinking effort default, fuzzy search and Agent filtering ok");
+      createdTodo.status = "archived";
+      createdTodo.updatedAt = new Date().toISOString();
+      await openTodo();
+      await page.waitForSelector(".followup-remove:disabled");
+      assert.equal(await page.$(".followup-actions button:not(:disabled)"), null);
+      await page.waitForSelector("#continue-btn:not(:disabled)");
+      await page.select("#continue-thinking-effort", "high");
+      const [request] = await Promise.all([
+        page.waitForRequest(req => req.url().endsWith(`/followups/${third.id}/continue`)),
+        page.click("#continue-btn"),
+      ]);
+      assert.deepEqual(JSON.parse(request.postData()), { thinkingEffort: "high" });
+      await page.waitForFunction(() => document.querySelectorAll(".followup-item").length === 2);
+      assert.equal(createdTodo.prompts.at(-1).prompt, third.prompt);
+      await closeDetailIfOpen(page);
+      console.log("[e2e-board] E6 model picker, durable follow-ups, steer/delete and manual continue ok");
     }
 
     // E7: sidebar counts group every status and follow SSE across workspaces.
@@ -618,7 +653,18 @@ async function main() {
         workspaceId: "ws_default", status,
       })) });
       const streams = new Set();
+      const raceTask = countState.tasks.get("count_stopped");
+      raceTask.followups = [{ id: "to-delete", prompt: "旧待办" }];
+      let finishDelete;
+      let deleteRequests = 0;
       const countServer = createMockServer(countState, (req, res, url) => {
+        if (req.method === "DELETE" && url.pathname === `/api/tasks/${raceTask.id}/followups/to-delete`) {
+          deleteRequests++;
+          raceTask.followups = [];
+          const snapshot = structuredClone(raceTask);
+          finishDelete = () => json(res, 200, { task: snapshot });
+          return true;
+        }
         if (url.pathname !== "/api/events") return false;
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         res.write(`event: hello\ndata: ${JSON.stringify({
@@ -637,6 +683,50 @@ async function main() {
         await countPage.goto(countBase, { waitUntil: "networkidle2" });
         await expectWorkspaceCounts(countPage, "ws_default", [1, 1, 2, 3, 1]);
         await expectWorkspaceCounts(countPage, "ws_extra", [0, 0, 0, 0, 0]);
+
+        // Delay a successful DELETE past a task switch and a newer SSE snapshot.
+        const openRaceTask = () => countPage.click(`.card[data-id="${raceTask.id}"]`);
+        await openRaceTask();
+        await countPage.waitForSelector('.followup-remove[data-followup-id="to-delete"]');
+        await Promise.all([
+          countPage.waitForRequest(req => req.method() === "DELETE"),
+          countPage.$eval(".followup-remove", btn => { btn.click(); btn.click(); }),
+        ]);
+        await closeDetailIfOpen(countPage);
+        await countPage.click('.card[data-id="count_failed"]');
+        await countPage.type("#continue-prompt", "另一任务的草稿");
+        raceTask.followups = [{ id: "new-head", prompt: "新的待办" }];
+        raceTask.updatedAt = new Date(Date.parse(raceTask.updatedAt) + 1000).toISOString();
+        sendEvent("task_upsert", { task: { ...raceTask, boardSummary: true } });
+        assert.equal(await countPage.$eval("#continue-prompt", el => el.value), "另一任务的草稿");
+        await closeDetailIfOpen(countPage);
+        await openRaceTask();
+        await countPage.waitForSelector('.followup-remove[data-followup-id="new-head"]:disabled');
+        finishDelete();
+        await countPage.waitForSelector('.followup-remove[data-followup-id="new-head"]:not(:disabled)');
+        assert.equal(deleteRequests, 1);
+
+        // Even a succeeded update is display-only: no browser tab should drain the queue.
+        const dispatches = [];
+        countPage.on("request", req => {
+          if (/\/(continue|steer)$/.test(req.url())) dispatches.push(req.url());
+        });
+        const longPrompt = "完整提示词".repeat(500);
+        raceTask.followups = [{ id: "long-head", prompt: longPrompt }];
+        const clipped = [{ id: "long-head", prompt: `${longPrompt.slice(0, 2000)}…` }];
+        for (const status of ["succeeded", "failed", "blocked", "stopped"]) {
+          raceTask.status = status;
+          sendEvent("task_upsert", { task: { ...raceTask, boardSummary: true, title: status, followups: clipped } });
+          await countPage.waitForFunction(s => document.querySelector("#detail-title").textContent === s, {}, status);
+          assert.equal(await countPage.$eval(".followup-text", el => el.textContent), clipped[0].prompt);
+        }
+        assert.deepEqual(dispatches, []);
+        await countPage.click("#continue-btn");
+        await countPage.waitForFunction(() => document.querySelector("#followup-queue").hidden);
+        assert.equal(raceTask.prompts.at(-1).prompt, longPrompt);
+        assert.equal(dispatches.length, 1);
+        assert.ok(dispatches[0].endsWith("/followups/long-head/continue"));
+        await closeDetailIfOpen(countPage);
 
         for (const search of ["AbC123xYz9", "123xY", "ABC123XYZ9", "  aBc123xYz9  ", "状态任务 draft", "搜索回归内容 draft"]) {
           await countPage.evaluate((value) => {

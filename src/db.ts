@@ -306,7 +306,7 @@ export async function ensureSchema(): Promise<void> {
   // SQLite prepares one statement at a time. This schema is static DDL only.
   for (const statement of schema.split(";").filter((sql) => sql.trim())) await p.query(statement);
   for (const [table, column, type] of [
-    ["tasks", "workspace_id", "TEXT"], ["tasks", "attachments", "JSONB"],
+    ["tasks", "workspace_id", "TEXT"], ["tasks", "attachments", "JSONB"], ["tasks", "followups", "JSONB"],
     ["tasks", "worktree", "JSONB"], ["tasks", "thinking_effort", "TEXT"],
     ["workspaces", "settings", "JSONB"], ["workspaces", "sort_order", "INT"],
     ["usage_events", "provider", "TEXT"], ["usage_events", "source", "TEXT"],

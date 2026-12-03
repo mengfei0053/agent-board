@@ -496,6 +496,89 @@ describe("integration I1–I12", () => {
     assert.equal(runnerCalls[0].continuePrompt, "CONTINUE_PROMPT_BODY");
   });
 
+  it("followups: enqueue, delete, steer while running, and continue after stop", async () => {
+    const post = (url: string, body?: unknown) => app.request(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const workspaceId = (await jsonOf(await app.request("/api/workspaces"))).defaultWorkspaceId;
+    setFakeRunnerHold(true);
+    const steered: string[] = [];
+    const fake = runners.pi;
+    runners.pi = {
+      start: (...args) => ({
+        ...fake.start(...args),
+        steer(prompt) { steered.push(prompt); return true; },
+      }),
+    };
+    const created = await post("/api/tasks", { kind: "pi", workspaceId, prompt: "original", start: true });
+    assert.equal(created.status, 201);
+    const { task } = await jsonOf(created);
+    const queue = `/api/tasks/${task.id}/followups`;
+    const enqueue = async (prompt: string) => {
+      const res = await post(queue, { prompt });
+      assert.equal(res.status, 200);
+      const updated = (await jsonOf(res)).task;
+      assert.equal(updated.id, task.id);
+      const item = updated.followups.at(-1);
+      assert.equal(item.prompt, prompt.trim());
+      assert.ok(item.id);
+      return item;
+    };
+    const first = await enqueue("  steer this  ");
+    const removed = await enqueue("discard this");
+    const last = await enqueue("continue with this");
+    const deleted = await app.request(`${queue}/${removed.id}`, { method: "DELETE" });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual((await jsonOf(deleted)).task.followups, [first, last]);
+    assert.equal((await post(`${queue}/${removed.id}/steer`)).status, 404);
+    assert.equal((await post(`${queue}/${first.id}/continue`)).status, 409);
+    const sent = await post(`${queue}/${first.id}/steer`);
+    assert.equal(sent.status, 200);
+    assert.deepEqual((await jsonOf(sent)).task.followups, [last]);
+    assert.deepEqual(steered, [first.prompt]);
+    assert.equal(runnerCalls.length, 1);
+
+    assert.equal((await post(`/api/tasks/${task.id}/stop`)).status, 200);
+    setFakeRunnerHold(false);
+    const continued = await post(`${queue}/${last.id}/continue`, { model: "  next-model  ", thinkingEffort: " high " });
+    assert.equal(continued.status, 200);
+    const updated = (await jsonOf(continued)).task;
+    assert.deepEqual(updated.followups ?? [], []);
+    assert.equal(updated.model, "next-model");
+    assert.equal(updated.thinkingEffort, "high");
+    await waitSettled(task.id);
+    assert.equal(runnerCalls.length, 2);
+    assert.equal(runnerCalls[1].continuePrompt, last.prompt);
+  });
+
+  it("followups: validates input before dispatch and preserves task error statuses", async () => {
+    const queue = "/api/tasks/missing/followups";
+    const post = (url: string, body: string) => app.request(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    });
+    for (const [body, status] of [
+      ["{", 400], ["[]", 400], ["{}", 400], ['{"prompt":42}', 400], ['{"prompt":" "}', 400],
+      [JSON.stringify({ prompt: "x".repeat(100_001) }), 413],
+    ] as const) {
+      assert.equal((await post(queue, body)).status, status);
+    }
+    assert.equal((await post(queue, '{"prompt":"valid"}')).status, 404);
+    assert.equal((await app.request(`${queue}/missing`, { method: "DELETE" })).status, 404);
+    for (const mode of ["steer", "continue"]) {
+      const url = `${queue}/missing/${mode}`;
+      for (const [body, status] of [
+        ["{", 400], ['{"model":" "}', 400], ['{"thinkingEffort":5}', 400],
+        [JSON.stringify({ model: "x".repeat(201) }), 413],
+        [JSON.stringify({ thinkingEffort: "x".repeat(33) }), 413],
+      ] as const) {
+        assert.equal((await post(url, body)).status, status);
+      }
+      const missing = await post(url, "");
+      assert.equal(missing.status, 404);
+      assert.match((await jsonOf(missing)).error, /not found/);
+    }
+  });
+
   it("continue changes only the model, preserves history, and durably remembers the new selection", async () => {
     const workspaceId = (await jsonOf(await app.request("/api/workspaces"))).defaultWorkspaceId;
     const { task } = await jsonOf(await app.request("/api/tasks", {

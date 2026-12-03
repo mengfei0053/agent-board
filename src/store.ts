@@ -387,6 +387,7 @@ type TaskRow = {
   error: string | null;
   exit_code: number | null;
   attachments?: unknown;
+  followups?: unknown;
   worktree?: unknown;
 };
 
@@ -422,6 +423,17 @@ function parseAttachments(raw: unknown): Task["attachments"] {
     });
   }
   return out.length ? out : undefined;
+}
+
+function parseFollowups(raw: unknown): Task["followups"] {
+  if (!Array.isArray(raw)) return undefined;
+  const out: NonNullable<Task["followups"]> = [];
+  for (const item of raw) {
+    if (item && typeof item.id === "string" && typeof item.prompt === "string") {
+      out.push({ id: item.id, prompt: item.prompt });
+    }
+  }
+  return out;
 }
 
 function parseWorktree(raw: unknown): Task["worktree"] {
@@ -479,6 +491,7 @@ function rowToTask(
     prompts: prompts?.length ? prompts : undefined,
     sideJobs: sideJobs?.length ? sideJobs : undefined,
     attachments: parseAttachments(row.attachments),
+    followups: parseFollowups(row.followups),
     worktree: parseWorktree(row.worktree),
   });
 }
@@ -520,11 +533,11 @@ async function persistTask(task: Task): Promise<void> {
       `INSERT INTO tasks (
         id, title, kind, cwd, workspace_id, prompt, model, thinking_effort, session_id, iteration, status,
         created_at, updated_at, started_at, ended_at, pid, summary, output,
-        last_event, error, exit_code, attachments, worktree
+        last_event, error, exit_code, attachments, followups, worktree
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
         $12,$13,$14,$15,$16,$17,$18,
-        $19,$20,$21,$22,$23
+        $19,$20,$21,$22,$23,$24
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -548,6 +561,7 @@ async function persistTask(task: Task): Promise<void> {
         error = EXCLUDED.error,
         exit_code = EXCLUDED.exit_code,
         attachments = EXCLUDED.attachments,
+        followups = EXCLUDED.followups,
         worktree = EXCLUDED.worktree`,
       [
         task.id,
@@ -572,6 +586,7 @@ async function persistTask(task: Task): Promise<void> {
         task.error ?? null,
         task.exitCode ?? null,
         JSON.stringify(task.attachments || []),
+        task.followups ? JSON.stringify(task.followups) : null,
         task.worktree ? JSON.stringify(task.worktree) : null,
       ],
     );

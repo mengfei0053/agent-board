@@ -3,6 +3,7 @@
  * No Postgres / production DB.
  */
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +60,7 @@ export function serveStatic(req, res, urlPath) {
 }
 
 /** @typedef {{ id: string, name: string, path: string, createdAt: string, updatedAt: string, settings?: object }} Workspace */
-/** @typedef {{ id: string, title: string, kind: string, cwd: string, workspaceId: string, prompt: string, model?: string, iteration: number, status: string, createdAt: string, updatedAt: string, prompts?: object[], summary?: string, lastEvent?: string, endedAt?: string }} Task */
+/** @typedef {{ id: string, title: string, kind: string, cwd: string, workspaceId: string, prompt: string, model?: string, iteration: number, status: string, createdAt: string, updatedAt: string, prompts?: object[], followups?: { id: string, prompt: string }[], summary?: string, lastEvent?: string, endedAt?: string }} Task */
 
 /**
  * In-memory board state for mock API.
@@ -591,21 +592,43 @@ export function createMockServer(state, extra) {
       return json(res, 201, { name, url, size: 12, contentType: "image/png" });
     }
 
-    const taskContinue = pathname.match(/^\/api\/tasks\/([^/]+)\/continue$/);
+    const followups = pathname.match(/^\/api\/tasks\/([^/]+)\/followups(?:\/([^/]+))?$/);
+    if (followups) {
+      const t = state.tasks.get(decodeURIComponent(followups[1]));
+      if (!t) return json(res, 404, { error: "not found" });
+      if (t.status === "archived") return json(res, 409, { error: "归档任务只读" });
+      const items = t.followups || [];
+      if (req.method === "POST" && !followups[2]) {
+        const { prompt } = await readBody(req);
+        if (!prompt?.trim()) return json(res, 400, { error: "prompt required" });
+        if (items.length >= 5) return json(res, 409, { error: "待办下一轮提示词最多 5 条" });
+        t.followups = [...items, { id: randomUUID(), prompt: prompt.trim() }];
+      } else if (req.method === "DELETE" && followups[2]) {
+        const id = decodeURIComponent(followups[2]);
+        if (!items.some((item) => item.id === id)) return json(res, 404, { error: "待办已不存在" });
+        t.followups = items.filter((item) => item.id !== id);
+      } else return json(res, 405, {});
+      t.updatedAt = new Date().toISOString();
+      return json(res, 200, { task: t });
+    }
+
+    const taskContinue = pathname.match(/^\/api\/tasks\/([^/]+)(?:\/followups\/([^/]+))?\/continue$/);
     if (taskContinue && req.method === "POST") {
       const id = decodeURIComponent(taskContinue[1]);
       const t = state.tasks.get(id);
       if (!t) return json(res, 404, { error: "not found" });
       const body = await readBody(req);
+      const queued = t.followups?.find((item) => item.id === decodeURIComponent(taskContinue[2] || ""));
+      if (taskContinue[2] && !queued) return json(res, 404, { error: "待办已不存在" });
+      if (queued && "prompt" in body) return json(res, 400, { error: "use the stored prompt" });
       if (body.model) {
         if (!t.sessionId) return json(res, 409, { error: "缺少原会话，无法切换模型" });
         t.model = body.model.trim();
         state.modelHistory[t.kind] = [t.model, ...state.modelHistory[t.kind].filter((m) => m !== t.model)].slice(0, 20);
       }
-      const prompt =
-        typeof body.prompt === "string" && body.prompt.trim()
-          ? body.prompt.trim()
-          : "请基于当前上下文继续完成任务";
+      const prompt = queued?.prompt || body.prompt?.trim() || "请基于当前上下文继续完成任务";
+      if (queued) t.followups = t.followups.filter((item) => item.id !== queued.id);
+      if (body.thinkingEffort) t.thinkingEffort = body.thinkingEffort;
       const now = new Date().toISOString();
       const iter = (t.iteration || 1) + 1;
       Object.assign(t, {
@@ -621,15 +644,20 @@ export function createMockServer(state, extra) {
       return json(res, 200, { task: t });
     }
 
-    const taskSteer = pathname.match(/^\/api\/tasks\/([^/]+)\/steer$/);
+    const taskSteer = pathname.match(/^\/api\/tasks\/([^/]+)(?:\/followups\/([^/]+))?\/steer$/);
     if (taskSteer && req.method === "POST") {
       const id = decodeURIComponent(taskSteer[1]);
       const t = state.tasks.get(id);
       if (!t) return json(res, 404, { error: "not found" });
       const body = await readBody(req);
-      const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+      const queued = t.followups?.find((item) => item.id === decodeURIComponent(taskSteer[2] || ""));
+      if (taskSteer[2] && t.status === "archived") return json(res, 409, { error: "归档任务只读" });
+      if (taskSteer[2] && !queued) return json(res, 404, { error: "待办已不存在" });
+      if (queued && "prompt" in body) return json(res, 400, { error: "use the stored prompt" });
+      const prompt = queued?.prompt || body.prompt?.trim();
       if (!prompt) return json(res, 400, { error: "prompt required" });
       if (t.status === "draft") return json(res, 409, { error: "草稿尚未启动" });
+      if (queued) t.followups = t.followups.filter((item) => item.id !== queued.id);
       const now = new Date().toISOString();
       const curIter = t.iteration || 1;
       const prompts = Array.isArray(t.prompts)

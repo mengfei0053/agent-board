@@ -61,7 +61,7 @@ import {
   type OwnedWorktreeCleanup,
   type WorktreeCleanupWarning,
 } from "./gitWorktree.js";
-import { assertTextLimit, BOARD_FIELD_CHARS, MAX_MODEL_CHARS, MAX_TITLE_CHARS } from "./limits.js";
+import { assertTextLimit, BOARD_FIELD_CHARS, MAX_MODEL_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS } from "./limits.js";
 
 const handles = new Map<string, RunnerHandle>();
 /** Serializes start/move/stop/continue for one task across awaits. */
@@ -261,6 +261,7 @@ function applyStatus(id: string, partial: Partial<Task>): Task {
     handles.delete(id);
     bumpRun(id);
     cancelPendingPatch(id);
+    if (next.status === "succeeded" && next.followups?.length) scheduleFollowup(id);
   }
   return getTask(id) ?? next;
 }
@@ -565,6 +566,7 @@ async function continueTaskBody(
   model?: string,
   thinkingEffort?: string,
   attachments?: TaskAttachment[],
+  followupId?: string,
 ): Promise<Task> {
   const t = getTask(id);
   if (!t) throw new Error("not found");
@@ -624,6 +626,8 @@ async function continueTaskBody(
   await patchDurable(id, {
     status: "queued",
     iteration: nextIter,
+    // Commit dequeue and the new prompt turn together, never on an SSE acknowledgement.
+    ...(followupId ? { followups: t.followups?.filter((f) => f.id !== followupId) } : {}),
     model: nextModel,
     thinkingEffort: nextThinkingEffort,
     ...(mergedAttachments?.length ? { attachments: mergedAttachments } : {}),
@@ -676,21 +680,31 @@ async function continueTaskBody(
     ...fresh,
     prompt: runnerPrompt,
   };
-  const handle = runner.start(
-    runnerTask,
-    {
-      onUsage: usageHook(fresh, runId),
-      onStatus: (p) => {
-        if (currentRunId(id) !== runId) return;
-        applyStatus(id, p);
+  let handle: RunnerHandle;
+  try {
+    handle = runner.start(
+      runnerTask,
+      {
+        onUsage: usageHook(fresh, runId),
+        onStatus: (p) => {
+          if (currentRunId(id) !== runId) return;
+          applyStatus(id, p);
+        },
+        onLog: (line, source) => {
+          if (currentRunId(id) !== runId) return;
+          writeLog(id, line, source);
+        },
       },
-      onLog: (line, source) => {
-        if (currentRunId(id) !== runId) return;
-        writeLog(id, line, source);
-      },
-    },
-    { continuePrompt: contPrompt, workspaceMcp: fresh.kind === "grok" ? undefined : wsSettings?.mcp },
-  );
+      { continuePrompt: contPrompt, workspaceMcp: fresh.kind === "grok" ? undefined : wsSettings?.mcp },
+    );
+  } catch (err) {
+    // A synchronous launch failure did not hand the prompt to a runner.
+    applyStatus(id, {
+      status: "failed", error: err instanceof Error ? err.message : String(err),
+      ...(followupId ? { followups: t.followups } : {}),
+    });
+    throw err;
+  }
   if (currentRunId(id) !== runId) {
     try { handle.stop(); } catch { /* ignore */ }
     return getTask(id)!;
@@ -716,6 +730,7 @@ async function steerTaskBody(
   id: string,
   prompt: string,
   attachments?: TaskAttachment[],
+  followupId?: string,
 ): Promise<Task> {
   const t = getTask(id);
   if (!t) throw new Error("not found");
@@ -726,7 +741,7 @@ async function steerTaskBody(
     throw new HttpError(409, "草稿尚未启动，请先开始任务");
   }
   if (!ACTIVE.includes(t.status)) {
-    return continueTaskBody(id, trimmed, undefined, undefined, attachments);
+    return continueTaskBody(id, trimmed, undefined, undefined, attachments, followupId);
   }
   const h = handles.get(id);
   const expandedPrompt = appendAttachmentsToPrompt(
@@ -773,6 +788,7 @@ async function steerTaskBody(
     : fresh.attachments;
   const updated = await patchDurable(id, {
     prompts,
+    ...(followupId ? { followups: fresh.followups?.filter((f) => f.id !== followupId) } : {}),
     ...(mergedAttachments?.length ? { attachments: mergedAttachments } : {}),
     lastEvent: "steer",
   });
@@ -786,6 +802,69 @@ async function steerTaskBody(
     }),
   );
   return getTask(id) ?? updated;
+}
+
+function followupTask(id: string, allowArchived = false): Task {
+  const task = getTask(id);
+  if (!task) throw new HttpError(404, "task not found");
+  if (!allowArchived && task.status === "archived") throw new ArchivedReadonlyError();
+  return task;
+}
+
+export function enqueueFollowup(id: string, text: string): Promise<Task> {
+  return withTaskLock(id, async () => {
+    const task = followupTask(id);
+    if (task.status === "draft") throw new HttpError(409, "请先开始任务");
+    const prompt = text.trim();
+    if (!prompt) throw new HttpError(400, "prompt required");
+    assertTextLimit(prompt, MAX_PROMPT_CHARS, "prompt");
+    const items = task.followups ?? [];
+    if (items.length >= 5) throw new HttpError(409, "待办下一轮提示词最多 5 条");
+    const updated = await patchDurable(id, { followups: [...items, { id: nanoid(), prompt }] });
+    // Completion can race with Enter (or with the durable write).
+    if (updated.status === "succeeded") scheduleFollowup(id);
+    return updated;
+  });
+}
+
+export function deleteFollowup(id: string, followupId: string): Promise<Task> {
+  return withTaskLock(id, async () => {
+    const task = followupTask(id);
+    if (!task.followups?.some((f) => f.id === followupId)) throw new HttpError(404, "待办已不存在");
+    return patchDurable(id, { followups: task.followups.filter((f) => f.id !== followupId) });
+  });
+}
+
+export function dispatchFollowup(id: string, followupId: string, mode: "steer" | "continue", model?: string, thinkingEffort?: string): Promise<Task> {
+  return withTaskLock(id, async () => {
+    const task = followupTask(id, mode === "continue");
+    const item = task.followups?.find((f) => f.id === followupId);
+    if (!item) throw new HttpError(404, "待办已不存在");
+    if (mode === "steer" && ACTIVE.includes(task.status)) {
+      return steerTaskBody(id, item.prompt, undefined, item.id);
+    }
+    if (task.status !== "archived" && !isTerminalStatus(task.status)) {
+      throw new HttpError(409, "请先结束当前任务，再继续待办");
+    }
+    return continueTaskBody(id, item.prompt, model, thinkingEffort, undefined, item.id);
+  });
+}
+
+function scheduleFollowup(id: string): void {
+  const runId = currentRunId(id);
+  void withTaskLock(id, async () => {
+    const task = getTask(id);
+    const first = task?.followups?.[0];
+    if (draining || !first || task?.status !== "succeeded" || currentRunId(id) !== runId) return;
+    await continueTaskBody(id, first.prompt, undefined, undefined, undefined, first.id);
+  }).catch((err) => console.warn("[followup] auto-continue failed", id, err));
+}
+
+/** Resume only clean completions, not interrupted, stopped or failed runs. */
+export function resumeSucceededFollowups(): void {
+  for (const task of listTasks()) {
+    if (task.status === "succeeded" && task.followups?.length) scheduleFollowup(task.id);
+  }
 }
 
 export function stopTask(id: string): Promise<Task> {
@@ -1087,6 +1166,7 @@ export function presentBoardTask(t: Task): BoardTaskSummary {
   return {
     ...t,
     prompt: clipBoardText(t.prompt) || t.prompt,
+    followups: (t.followups ?? []).map((f) => ({ ...f, prompt: clipBoardText(f.prompt) || "" })),
     output: clipBoardText(t.output),
     outputs: t.outputs?.map((o) => ({ ...o, text: clipBoardText(o.text) || "" })),
     prompts: t.prompts?.map((p) => ({ ...p, prompt: clipBoardText(p.prompt) || "" })),

@@ -171,6 +171,18 @@ npm start</code></pre>
   -d '{ "prompt": "接着把测试也补上", "model": "目标模型" }'</code></pre>
       </section>
 
+      <section id="followups">
+        <h3>下一轮待办（Web）</h3>
+        <p>任务运行中按回车可添加待办，每个任务最多 5 条。待办保存在服务端；本轮成功后按添加顺序执行下一条，无需保持网页打开。任务失败、等待确认或手动停止时，不自动执行剩余待办。</p>
+        <ul>
+          <li><code>POST /api/tasks/:id/followups</code>：提交 <code>{ "prompt": "下一轮说明" }</code>。</li>
+          <li><code>DELETE /api/tasks/:id/followups/:followupId</code>：删除指定待办。</li>
+          <li><code>POST /api/tasks/:id/followups/:followupId/steer</code>：发送至当前会话；运行中的执行器不支持时，待办保留。</li>
+          <li><code>POST /api/tasks/:id/followups/:followupId/continue</code>：手动开始下一轮，可传 <code>model</code> 和 <code>thinkingEffort</code>。</li>
+        </ul>
+        <p>以上接口成功返回 <code>{ task }</code>。队列位于 <code>task.followups</code>，每项包含 <code>id</code> 和 <code>prompt</code>。</p>
+      </section>
+
       <section id="batch">
         <h2>批量删除</h2>
         <p><code>POST /api/tasks/batch-delete</code> body <code>{ "ids": ["id1","id2"] }</code></p>
