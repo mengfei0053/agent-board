@@ -8,6 +8,12 @@ export type RunnerHooks = {
   onLog: (line: string, source?: "stdout" | "stderr") => void;
 };
 
+export type RunnerDiagnostics = {
+  maxStdoutStep?: number;
+  maxTranscriptStep?: number;
+  logFile?: string;
+};
+
 export type RunnerHandle = {
   pid?: number;
   stop: () => void;
@@ -21,6 +27,8 @@ export type RunnerHandle = {
   settled?: Promise<void>;
   /** SIGTERM, then SIGKILL, then wait until exit or `timeoutMs`. */
   stopAndWait?: (timeoutMs?: number) => Promise<void>;
+  /** Live runner-specific diagnostics (e.g. AGY stdout vs transcript cursor). */
+  getDiagnostics?: () => RunnerDiagnostics;
 };
 
 export type RunnerStartOptions = {
@@ -28,6 +36,8 @@ export type RunnerStartOptions = {
   continuePrompt?: string;
   /** Current workspace MCP configuration, refreshed even when resuming. */
   workspaceMcp?: string;
+  /** Optional per-task CLI diagnostic log path (supported by AGY `--log-file`). */
+  logFile?: string;
 };
 
 export type Runner = {

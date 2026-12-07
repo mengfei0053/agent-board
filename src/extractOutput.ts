@@ -198,6 +198,7 @@ export const BOARD_META_TYPE_LIST = [
   "devin_list_error",
   "devin_session",
   "devin_session_unbound",
+  "agy_transcript_step",
 ] as const;
 
 const BOARD_META_TYPES = new Set<string>(BOARD_META_TYPE_LIST);

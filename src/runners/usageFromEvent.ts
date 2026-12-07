@@ -106,9 +106,18 @@ function agySteps(now: () => number, { resumed, configuredModel }: AgyOptions) {
       firstTokenMs = count(Math.round(now() - started)) ?? undefined;
     }
     const index = count(step.step_index);
-    if (step.state !== "DONE" || index === null || steps.has(index)) return;
+    if (step.state !== "DONE" || index === null) return;
+    const durationMs = agyMillis(step.duration_seconds);
+    const prev = steps.get(index);
+    if (prev) {
+      // Allow real stdout step_update to supply durationMs if transcript backfill arrived first.
+      if (prev.durationMs === null && durationMs !== null) {
+        steps.set(index, { tokens: prev.tokens, durationMs });
+      }
+      return;
+    }
     const tokens = agyTokens(step.usage);
-    if (tokens) steps.set(index, { tokens, durationMs: agyMillis(step.duration_seconds) });
+    if (tokens) steps.set(index, { tokens, durationMs });
   };
   const finish = (result: Fields): RunnerUsage | undefined => {
     const status = agyStatuses.get(result.status);

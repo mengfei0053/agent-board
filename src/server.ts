@@ -18,6 +18,7 @@ import {
   deleteFollowup,
   dispatchFollowup,
   enqueueFollowup,
+  getTaskRuntimeDiagnostics,
   interruptAgyFollowup,
   moveTask,
   removeTasks,
@@ -96,6 +97,7 @@ import {
   MAX_UPLOAD_OVERHEAD_BYTES,
 } from "./limits.js";
 import { resolveAllowedDirectory } from "./paths.js";
+import { inspectTaskHealth } from "./taskHealth.js";
 import { relayManager } from "./relay/index.js";
 import { createBoardPairCode } from "./relay/pairCode.js";
 import { extensionManager } from "./extensions.js";
@@ -492,6 +494,16 @@ app.get("/api/tasks/:id/log", (c) => {
   const data = taskLogTail(c.req.param("id"), maxLines);
   if (!data) return c.json({ error: "not found" }, 404);
   return c.json(data);
+});
+
+app.get("/api/tasks/:id/health", async (c) => {
+  const diag = getTaskRuntimeDiagnostics(c.req.param("id"));
+  if (!diag) return c.json({ error: "not found" }, 404);
+  const health = await inspectTaskHealth(diag.task, {
+    runner: diag.runner,
+    cliLogFile: diag.cliLogFile,
+  });
+  return c.json({ health });
 });
 
 app.post("/api/tasks", async (c) => {

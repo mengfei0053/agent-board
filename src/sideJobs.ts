@@ -21,11 +21,24 @@ function lower(s: unknown): string {
 function isBackgroundInput(input: unknown): boolean {
   if (!input || typeof input !== "object") return false;
   const o = input as Record<string, unknown>;
-  if (o.run_in_background === true || o.runInBackground === true || o.background === true) {
+  if (
+    o.run_in_background === true ||
+    o.runInBackground === true ||
+    o.background === true ||
+    o.IsDaemon === true ||
+    o.IsDaemon === "true"
+  ) {
     return true;
   }
   if (o.block_until_ms === 0 || o.blockUntilMs === 0) return true;
-  const cmd = typeof o.command === "string" ? o.command : typeof o.cmd === "string" ? o.cmd : "";
+  const cmd =
+    typeof o.command === "string"
+      ? o.command
+      : typeof o.cmd === "string"
+        ? o.cmd
+        : typeof o.CommandLine === "string"
+          ? o.CommandLine
+          : "";
   if (/\b(monitor|nohup|&\s*$)/i.test(cmd) && /background|monitor/i.test(JSON.stringify(o))) {
     return true;
   }
@@ -35,11 +48,19 @@ function isBackgroundInput(input: unknown): boolean {
 function classifyTool(name: string, input?: unknown): SideJobKind | null {
   const n = name.toLowerCase().trim();
   if (!n) return null;
-  if (n.includes("monitor") || n === "await" || n === "wait" || n === "awaittool") return "monitor";
+  if (n.includes("monitor") || n === "await" || n === "wait" || n === "awaittool" || n === "schedule") {
+    return "monitor";
+  }
   if (n.includes("subagent") || n === "agent") return "agent";
-  if (AGENT_TOOLS.has(n) || n.startsWith("task")) return "task";
+  if (AGENT_TOOLS.has(n) || n.startsWith("task") || n === "run_workflow") return "task";
   if (n.includes("background")) return "background";
-  if (n === "bash" || n === "shell" || n === "bash_tool" || n === "run_terminal_cmd") {
+  if (
+    n === "bash" ||
+    n === "shell" ||
+    n === "bash_tool" ||
+    n === "run_terminal_cmd" ||
+    n === "run_command"
+  ) {
     return isBackgroundInput(input) ? "background" : null;
   }
   // Claude MCP / generic: name contains Agent
@@ -51,6 +72,12 @@ function titleFromInput(toolName: string, input: unknown): string {
   if (input && typeof input === "object") {
     const o = input as Record<string, unknown>;
     for (const k of [
+      "toolSummary",
+      "Role",
+      "TaskName",
+      "Description",
+      "Prompt",
+      "CommandLine",
       "description",
       "title",
       "prompt",
@@ -69,6 +96,9 @@ function titleFromInput(toolName: string, input: unknown): string {
     if (typeof o.subagent_type === "string") {
       return `${toolName} (${o.subagent_type})`;
     }
+    if (typeof o.TypeName === "string") {
+      return `${toolName} (${o.TypeName})`;
+    }
   }
   return toolName;
 }
@@ -78,8 +108,17 @@ function summaryFromInput(input: unknown): string | undefined {
   const o = input as Record<string, unknown>;
   const bits: string[] = [];
   if (typeof o.subagent_type === "string") bits.push(`type=${o.subagent_type}`);
+  if (typeof o.TypeName === "string") bits.push(`type=${o.TypeName}`);
   if (typeof o.model === "string") bits.push(`model=${o.model}`);
+  if (typeof o.Model === "string") bits.push(`model=${o.Model}`);
   if (o.run_in_background === true || o.background === true) bits.push("background");
+  if (o.IsDaemon === true || o.IsDaemon === "true") bits.push("daemon");
+  if (typeof o.CronExpression === "string" && o.CronExpression.trim()) {
+    bits.push(`cron=${o.CronExpression.trim()}`);
+  }
+  if (typeof o.DurationSeconds === "number" && Number.isFinite(o.DurationSeconds)) {
+    bits.push(`timer=${o.DurationSeconds}s`);
+  }
   return bits.length ? bits.join(" · ") : undefined;
 }
 
@@ -176,6 +215,96 @@ function walkContentBlocks(blocks: unknown, at: string, out: SideJobUpdate[]) {
   }
 }
 
+function extractAgyStepUpdate(ev: Record<string, unknown>, at: string, out: SideJobUpdate[]) {
+  if (lower(ev.event) !== "step_update") return;
+  if (!ev.step_update || typeof ev.step_update !== "object") return;
+  const su = ev.step_update as Record<string, unknown>;
+  if (lower(su.step_type) !== "tool") return;
+  const toolInfo = su.tool_info && typeof su.tool_info === "object"
+    ? (su.tool_info as Record<string, unknown>)
+    : undefined;
+  const toolName = String(su.tool_name || toolInfo?.name || "");
+  if (!toolName) return;
+  const stepIndex = typeof su.step_index === "number" && Number.isSafeInteger(su.step_index)
+    ? su.step_index
+    : undefined;
+  const id = stepIndex !== undefined ? `agy-step-${stepIndex}` : `${toolName}-${at}`;
+  const state = lower(su.state);
+  if (state === "active" || state === "running") {
+    handleToolStart(out, { id, toolName, input: toolInfo?.parameters, at });
+    return;
+  }
+  if (state === "canceled" || state === "cancelled" || state === "interrupted") {
+    pushUpdate(out, { id, toolName, status: "stopped", endedAt: at });
+    return;
+  }
+  if (state === "done" || state === "completed" || state === "error" || state === "failed") {
+    handleToolEnd(out, {
+      id,
+      toolName,
+      result: su.output ?? su.error,
+      isError: state === "error" || state === "failed",
+      at,
+    });
+  }
+}
+
+function extractAgyTranscriptStep(ev: Record<string, unknown>, at: string, out: SideJobUpdate[]) {
+  if (lower(ev.type) !== "agy_transcript_step") return;
+  const stepAt = typeof ev.at === "string" && ev.at.trim() ? ev.at.trim() : at;
+  if (ev.backgroundTask && typeof ev.backgroundTask === "object") {
+    const bt = ev.backgroundTask as Record<string, unknown>;
+    const stepIdx = typeof bt.stepIndex === "number" && Number.isSafeInteger(bt.stepIndex)
+      ? bt.stepIndex
+      : undefined;
+    const rawId = typeof bt.id === "string" ? bt.id.trim() : "";
+    const id = stepIdx !== undefined ? `agy-step-${stepIdx}` : rawId || `agy-bg-${stepAt}`;
+    const state = lower(bt.state);
+    const title = typeof bt.description === "string" && bt.description.trim()
+      ? bt.description.trim().slice(0, 120)
+      : rawId || "后台命令";
+    if (state === "running") {
+      pushUpdate(out, {
+        id,
+        kind: "background",
+        toolName: "run_command",
+        title,
+        summary: rawId || "background",
+        status: "running",
+        startedAt: stepAt,
+      });
+    } else if (state === "succeeded" || state === "failed" || state === "stopped") {
+      const exitCode = typeof bt.exitCode === "number" && Number.isFinite(bt.exitCode)
+        ? `exit ${bt.exitCode}`
+        : undefined;
+      pushUpdate(out, {
+        id,
+        kind: "background",
+        toolName: "run_command",
+        title,
+        summary: exitCode,
+        status: state,
+        endedAt: stepAt,
+      });
+    }
+  }
+  if (Array.isArray(ev.toolCalls)) {
+    const baseStep = typeof ev.stepIndex === "number" && Number.isSafeInteger(ev.stepIndex)
+      ? ev.stepIndex
+      : undefined;
+    for (let i = 0; i < ev.toolCalls.length; i++) {
+      const tc = ev.toolCalls[i];
+      if (!tc || typeof tc !== "object") continue;
+      const o = tc as Record<string, unknown>;
+      const toolName = String(o.name || "");
+      // Background run_command is tracked authoritatively via backgroundTask step ids.
+      if (!toolName || lower(toolName) === "run_command") continue;
+      const id = baseStep !== undefined ? `agy-step-${baseStep}-tc-${i}` : `${toolName}-${stepAt}-${i}`;
+      handleToolStart(out, { id, toolName, input: o.args, at: stepAt });
+    }
+  }
+}
+
 /**
  * Extract side-job upserts from one agent event-stream line.
  * Never throws; returns [] when nothing relevant.
@@ -264,6 +393,10 @@ export function sideJobsFromLogLine(line: string, at: string): SideJobUpdate[] {
         endedAt: status === "running" ? undefined : at,
       });
     }
+
+    // Antigravity CLI stream-json tool updates and transcript backfill events
+    extractAgyStepUpdate(ev, at, out);
+    extractAgyTranscriptStep(ev, at, out);
 
     // Generic nested tool fields (cursor / others)
     if (ev.tool_use && typeof ev.tool_use === "object") {

@@ -91,6 +91,159 @@ describe("sideJobsFromLogLine", () => {
     assert.equal(updates[0]?.kind, "task");
     assert.equal(updates[0]?.title, "subtask");
   });
+
+  it("recognizes AGY step_update subagents, workflows, schedules, and daemon commands without foreground noise", () => {
+    // Foreground run_command is ignored
+    const fg = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 3,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "run_command",
+          tool_info: { name: "run_command", parameters: { CommandLine: "ls -la" } },
+        },
+      }),
+      at,
+    );
+    assert.deepEqual(fg, []);
+
+    // Daemon run_command is classified as background
+    const daemon = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 72,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "run_command",
+          tool_info: {
+            name: "run_command",
+            parameters: { CommandLine: "npx vite --port 4179", IsDaemon: true, toolSummary: "Start Vite preview" },
+          },
+        },
+      }),
+      at,
+    );
+    assert.equal(daemon.length, 1);
+    assert.equal(daemon[0].id, "agy-step-72");
+    assert.equal(daemon[0].kind, "background");
+    assert.equal(daemon[0].title, "Start Vite preview");
+    assert.equal(daemon[0].summary, "daemon");
+
+    // invoke_subagent ACTIVE -> DONE
+    const subStart = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 80,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "invoke_subagent",
+          tool_info: {
+            name: "invoke_subagent",
+            parameters: { Role: "Codebase Researcher", TypeName: "research", Model: "flash" },
+          },
+        },
+      }),
+      at,
+    );
+    assert.equal(subStart[0]?.id, "agy-step-80");
+    assert.equal(subStart[0]?.kind, "agent");
+    assert.equal(subStart[0]?.title, "Codebase Researcher");
+    assert.equal(subStart[0]?.summary, "type=research · model=flash");
+
+    const subEnd = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: { step_index: 80, state: "DONE", step_type: "tool", tool_name: "invoke_subagent" },
+      }),
+      "2026-01-01T00:01:00.000Z",
+    );
+    const mergedSub = mergeSideJobs(mergeSideJobs(undefined, subStart)!, subEnd);
+    assert.equal(mergedSub?.[0]?.status, "succeeded");
+    assert.equal(mergedSub?.[0]?.endedAt, "2026-01-01T00:01:00.000Z");
+
+    // run_workflow and schedule
+    const wf = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 81,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "run_workflow",
+          tool_info: { name: "run_workflow", parameters: { Description: "Fan-out audit" } },
+        },
+      }),
+      at,
+    );
+    assert.equal(wf[0]?.kind, "task");
+    assert.equal(wf[0]?.title, "Fan-out audit");
+
+    const sched = sideJobsFromLogLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 82,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "schedule",
+          tool_info: { name: "schedule", parameters: { Prompt: "Check build", DurationSeconds: 60 } },
+        },
+      }),
+      at,
+    );
+    assert.equal(sched[0]?.kind, "monitor");
+    assert.equal(sched[0]?.summary, "timer=60s");
+  });
+
+  it("tracks AGY transcript background task start and finish under the same step id", () => {
+    const startUpdates = sideJobsFromLogLine(
+      JSON.stringify({
+        type: "agy_transcript_step",
+        stepIndex: 140,
+        stepType: "GENERIC",
+        status: "RUNNING",
+        at: "2026-12-07T07:17:09Z",
+        backgroundTask: {
+          id: "conv/task-140",
+          stepIndex: 140,
+          state: "running",
+          description: "npx vite --port 4179",
+        },
+      }),
+      at,
+    );
+    const created = mergeSideJobs(undefined, startUpdates);
+    assert.equal(created?.length, 1);
+    assert.equal(created?.[0]?.id, "agy-step-140");
+    assert.equal(created?.[0]?.kind, "background");
+    assert.equal(created?.[0]?.status, "running");
+
+    const endUpdates = sideJobsFromLogLine(
+      JSON.stringify({
+        type: "agy_transcript_step",
+        stepIndex: 145,
+        stepType: "SYSTEM_MESSAGE",
+        status: "DONE",
+        at: "2026-12-07T07:20:00Z",
+        backgroundTask: {
+          id: "conv/task-140",
+          stepIndex: 140,
+          state: "succeeded",
+          exitCode: 0,
+        },
+      }),
+      at,
+    );
+    const updated = mergeSideJobs(created!, endUpdates);
+    assert.equal(updated?.length, 1);
+    assert.equal(updated?.[0]?.id, "agy-step-140");
+    assert.equal(updated?.[0]?.status, "succeeded");
+    assert.equal(updated?.[0]?.summary, "exit 0");
+  });
 });
 
 describe("mergeSideJobs / finalizeRunningSideJobs", () => {

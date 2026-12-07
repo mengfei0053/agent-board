@@ -1,3 +1,6 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { logsDir } from "./db.js";
 import { requireEnabledAgent, validateGrokOptions } from "./grokBot.js";
 import { customAlphabet, nanoid } from "nanoid";
 import { recordUsage } from "./usageStats.js";
@@ -25,7 +28,7 @@ import type { BoardLane, CreateTaskInput, SideJob, Task, TaskAttachment, TaskSta
 import { resolveDefaultModel } from "./runners/resolveDefaultModel.js";
 import { getAgentDefault } from "./agentDefaults.js";
 import { applyWorkspaceToPrompt } from "./workspaceApply.js";
-import type { RunnerHandle } from "./runners/types.js";
+import type { RunnerDiagnostics, RunnerHandle } from "./runners/types.js";
 import {
   appendSteerToPrompt,
   encodeStreamLogLine,
@@ -308,6 +311,35 @@ function usageHook(task: Task, runId: number) {
   };
 }
 
+const SAFE_TASK_LOG_ID_RE = /^[a-z0-9_-]{1,80}$/i;
+
+export function agyCliLogPath(taskId: string): string | undefined {
+  if (!SAFE_TASK_LOG_ID_RE.test(taskId)) return undefined;
+  return join(logsDir(), "agy", `${taskId}.log`);
+}
+
+function removeAgyCliLog(taskId: string): void {
+  const path = agyCliLogPath(taskId);
+  if (!path) return;
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    /* best-effort cleanup */
+  }
+}
+
+export function getTaskRuntimeDiagnostics(id: string): {
+  task: Task;
+  runner?: RunnerDiagnostics;
+  cliLogFile?: string;
+} | undefined {
+  const task = getTask(id);
+  if (!task) return undefined;
+  const runner = handles.get(id)?.getDiagnostics?.();
+  const cliLogFile = runner?.logFile ?? (task.kind === "agy" ? agyCliLogPath(id) : undefined);
+  return { task, runner, cliLogFile };
+}
+
 function spawnRunner(task: Task): Task {
   const id = task.id;
   const runner = runners[task.kind];
@@ -339,7 +371,10 @@ function spawnRunner(task: Task): Task {
       if (currentRunId(id) !== runId) return;
       writeLog(id, line, source);
     },
-  }, { workspaceMcp: task.kind === "grok" ? undefined : wsSettings?.mcp });
+  }, {
+    workspaceMcp: task.kind === "grok" ? undefined : wsSettings?.mcp,
+    logFile: task.kind === "agy" ? agyCliLogPath(id) : undefined,
+  });
   if (currentRunId(id) !== runId) {
     try { handle.stop(); } catch { /* ignore */ }
     return getTask(id)!;
@@ -702,7 +737,11 @@ async function continueTaskBody(
           writeLog(id, line, source);
         },
       },
-      { continuePrompt: contPrompt, workspaceMcp: fresh.kind === "grok" ? undefined : wsSettings?.mcp },
+      {
+        continuePrompt: contPrompt,
+        workspaceMcp: fresh.kind === "grok" ? undefined : wsSettings?.mcp,
+        logFile: fresh.kind === "agy" ? agyCliLogPath(id) : undefined,
+      },
     );
   } catch (err) {
     // A synchronous launch failure did not hand the prompt to a runner.
@@ -1134,6 +1173,7 @@ async function commitArchived(t: Task): Promise<Task> {
     lastEvent: `archive:${prior}`,
   });
   clearTaskLogs([t.id]);
+  removeAgyCliLog(t.id);
   return archived;
 }
 
@@ -1191,7 +1231,10 @@ export async function removeTasks(ids: string[]): Promise<RemoveTasksResult> {
 
   const attachmentNames = deletable.flatMap((id) => getTask(id)?.attachments?.map((a) => a.name) || []);
   const deleted = await deleteTasks(deletable);
-  for (const id of deleted) removeLog(id);
+  for (const id of deleted) {
+    removeLog(id);
+    removeAgyCliLog(id);
+  }
   if (attachmentNames.length) {
     try {
       await removeUploadsIfUnreferenced(attachmentNames, listTasks());

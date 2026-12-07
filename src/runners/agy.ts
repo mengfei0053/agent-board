@@ -1,5 +1,12 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { resolveCliCommand } from "../cliPaths.js";
 import type { Task } from "../types.js";
+import {
+  createAgyTranscriptFollower,
+  formatAgyTranscriptLogEvent,
+  toUsageStepUpdateEvent,
+} from "./agyTranscript.js";
 import { spawnLogged } from "./common.js";
 import { fields } from "./eventFields.js";
 import { mergeContinueWithoutSession } from "./promptForRun.js";
@@ -8,18 +15,33 @@ import { createUsageParser } from "./usageFromEvent.js";
 
 export function buildAgyArgs(
   task: Pick<Task, "prompt" | "sessionId" | "model" | "thinkingEffort">,
-  opts?: Pick<RunnerStartOptions, "continuePrompt">,
+  opts?: Pick<RunnerStartOptions, "continuePrompt" | "logFile">,
 ): string[] {
   const followUp = opts?.continuePrompt?.trim();
   const args = ["--output-format", "stream-json", "--dangerously-skip-permissions"];
   if (followUp && task.sessionId) args.push("--resume", task.sessionId);
   if (task.model) args.push("--model", task.model);
   if (task.thinkingEffort) args.push("--effort", task.thinkingEffort);
+  const logFile = opts?.logFile?.trim();
+  if (logFile && !logFile.includes("\0")) args.push("--log-file", logFile);
   const prompt = followUp && !task.sessionId
     ? mergeContinueWithoutSession(task.prompt, followUp)
     : followUp || task.prompt;
   args.push(`--print=${prompt}`);
   return args;
+}
+
+function prepareLogFile(rawPath: string | undefined): string | undefined {
+  const logPath = rawPath?.trim();
+  if (!logPath || logPath.includes("\0")) return undefined;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    writeFileSync(logPath, "");
+    return logPath;
+  } catch (err) {
+    console.warn(`[agy] failed to prepare log file ${logPath}:`, err);
+    return undefined;
+  }
 }
 
 function parseEvent(line: string): Record<string, unknown> | undefined {
@@ -31,17 +53,34 @@ const headlessPermissionDenial = /^(?:jetski|agy): no output produced\s*[—–-
 
 export const agyRunner: Runner = {
   start(task, hooks, opts) {
+    const resumed = Boolean(opts?.continuePrompt?.trim() && task.sessionId);
     if (opts?.continuePrompt?.trim() && !task.sessionId) {
       hooks.onLog(JSON.stringify({ type: "continue_new_session", kind: "agy" }));
     }
-    const args = buildAgyArgs(task, opts);
+    const logFile = prepareLogFile(opts?.logFile);
+    const args = buildAgyArgs(task, { ...opts, logFile });
     const parseUsage = createUsageParser("agy", () => performance.now(), {
-      resumed: Boolean(opts?.continuePrompt?.trim() && task.sessionId),
+      resumed,
       configuredModel: task.model,
     });
+    const follower = createAgyTranscriptFollower({
+      onStep: (step, { behindStdout }) => {
+        const usageEv = toUsageStepUpdateEvent(step);
+        if (usageEv) parseUsage(usageEv);
+        if (behindStdout || step.backgroundTask) {
+          hooks.onLog(JSON.stringify(formatAgyTranscriptLogEvent(step)));
+        }
+        if (behindStdout) {
+          hooks.onStatus({ lastEvent: "agy_transcript_step" });
+        }
+      },
+    });
+    if (resumed && task.sessionId) {
+      follower.attach(task.sessionId, { fromEnd: true });
+    }
     let deniedPermission: string | undefined;
     let hasResponse = false;
-    return spawnLogged(resolveCliCommand("agy"), args, task.cwd, {
+    const handle = spawnLogged(resolveCliCommand("agy"), args, task.cwd, {
       ...hooks,
       onLog: (line, source) => {
         if (source === "stderr") {
@@ -73,6 +112,14 @@ export const agyRunner: Runner = {
       classifyLine: (line, h) => {
         const ev = parseEvent(line);
         if (!ev || typeof ev.event !== "string") return;
+        if (ev.event === "step_update") {
+          const stepIndex = fields(ev.step_update)?.step_index;
+          if (typeof stepIndex === "number" && Number.isSafeInteger(stepIndex)) {
+            follower.noteStdoutStep(stepIndex);
+          }
+        }
+        // Flush any transcript steps missed by blocked stdout before finalizing round usage.
+        if (ev.event === "result") follower.syncNow();
         const usage = parseUsage(ev);
         if (usage) h.onUsage?.(usage);
         if (ev.event === "result") {
@@ -83,12 +130,37 @@ export const agyRunner: Runner = {
         }
         const id = ev.event === "init" && typeof ev.conversation_id === "string"
           ? ev.conversation_id.trim() : "";
-        if (id && id !== task.sessionId) {
-          task.sessionId = id;
-          h.onStatus({ sessionId: id });
+        if (id) {
+          follower.attach(id, { fromEnd: false });
+          if (id !== task.sessionId) {
+            task.sessionId = id;
+            h.onStatus({ sessionId: id });
+          }
         }
         h.onStatus({ lastEvent: ev.event });
       },
     });
+    handle.settled?.finally(() => follower.stop());
+    return {
+      ...handle,
+      stop: () => {
+        follower.stop();
+        handle.stop();
+      },
+      stopAndWait: handle.stopAndWait
+        ? async (timeoutMs) => {
+            follower.stop();
+            await handle.stopAndWait!(timeoutMs);
+          }
+        : undefined,
+      getDiagnostics: () => {
+        const state = follower.getState();
+        return {
+          maxStdoutStep: state.maxStdoutStep >= 0 ? state.maxStdoutStep : undefined,
+          maxTranscriptStep: state.maxTranscriptStep >= 0 ? state.maxTranscriptStep : undefined,
+          ...(logFile ? { logFile } : {}),
+        };
+      },
+    };
   },
 };

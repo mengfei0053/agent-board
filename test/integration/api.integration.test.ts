@@ -1833,5 +1833,34 @@ describe("git worktree HTTP", () => {
     assert.deepEqual(worktreeNames(path), []);
   });
 });
+
+describe("task health diagnostics", () => {
+  it("returns 404 for unknown tasks and a health snapshot for existing tasks", async () => {
+    const missing = await app.request("/api/tasks/does-not-exist/health");
+    assert.equal(missing.status, 404);
+
+    const workspaceId = (await jsonOf(await app.request("/api/workspaces"))).defaultWorkspaceId;
+    const created = await app.request("/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "agy",
+        workspaceId,
+        prompt: "check health endpoint",
+      }),
+    });
+    assert.equal(created.status, 201);
+    const task = (await jsonOf(created)).task;
+
+    const res = await app.request(`/api/tasks/${task.id}/health`);
+    assert.equal(res.status, 200);
+    const body = await jsonOf(res);
+    assert.equal(body.health.taskId, task.id);
+    assert.equal(body.health.kind, "agy");
+    assert.equal(body.health.state, "idle");
+    assert.equal(body.health.process.alive, false);
+    assert.deepEqual(body.health.process.children, []);
+  });
+});
 });
 

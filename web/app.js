@@ -35,7 +35,19 @@ const sidejobsHint = document.getElementById("sidejobs-hint");
 const logCount = document.getElementById("log-count");
 const detailLastReplyAt = document.querySelector("#detail-last-reply-at");
 const detailTotalDuration = document.getElementById("detail-total-duration");
+const detailHealthBar = document.getElementById("detail-health-bar");
+const detailHealthDot = document.getElementById("detail-health-dot");
+const detailHealthSummary = document.getElementById("detail-health-summary");
+const detailHealthMeta = document.getElementById("detail-health-meta");
+const detailHealthDetails = document.getElementById("detail-health-details");
+const detailHealthRefreshBtn = document.getElementById("detail-health-refresh");
 let detailDurationTimer = null;
+let detailHealthTimer = null;
+let detailHealthTaskId = null;
+let detailHealthSeq = 0;
+let detailHealthInFlight = false;
+const DETAIL_HEALTH_POLL_MS = 10_000;
+const detailHealthCache = new Map();
 const logViewerModal = document.getElementById("log-viewer-modal");
 const logViewerBody = document.getElementById("log-viewer-body");
 const logViewerHint = document.getElementById("log-viewer-hint");
@@ -970,6 +982,7 @@ function isAgentStdoutLogLine(line) {
   if (!s.startsWith("{")) return false;
   if (s.includes('"type":"agent_stream"') && s.includes('"stream":"stdout"')) return true;
   if (s.includes('\\"type\\":\\"agent_stream\\"') && s.includes('\\"stream\\":\\"stdout\\"')) return true;
+  if (s.includes('"type":"agy_transcript_step"')) return true;
   return false;
 }
 
@@ -2427,6 +2440,114 @@ function buildMetaJson(task) {
   };
 }
 
+function stopDetailHealthPolling() {
+  clearTimeout(detailHealthTimer);
+  detailHealthTimer = null;
+  detailHealthTaskId = null;
+  detailHealthInFlight = false;
+  detailHealthSeq++;
+}
+
+function healthToneClass(state) {
+  if (state === "active") return "tone-ok";
+  if (state === "waiting_model") return "tone-run";
+  if (state === "waiting_subprocess" || state === "stalled_stream") return "tone-warn";
+  if (state === "exited" || state === "unknown") return "tone-bad";
+  return "tone-run";
+}
+
+function renderDetailHealth(health) {
+  if (!detailHealthBar || !detailHealthSummary || !detailHealthDot) return;
+  const tone = health ? healthToneClass(health.state) : "tone-run";
+  detailHealthBar.className = `detail-health-bar ${tone}`;
+  if (!health) {
+    detailHealthSummary.textContent = "正在检测运行活性…";
+    if (detailHealthMeta) detailHealthMeta.textContent = "";
+    if (detailHealthDetails) {
+      detailHealthDetails.textContent = "";
+      detailHealthDetails.hidden = true;
+    }
+    return;
+  }
+  detailHealthSummary.textContent = health.summary || "运行中";
+  const metaParts = [];
+  if (health.process?.pid) metaParts.push(`PID ${health.process.pid}`);
+  if (typeof health.process?.cpuSeconds === "number") metaParts.push(`CPU ${health.process.cpuSeconds}s`);
+  if (health.process?.network?.established) metaParts.push(`连接 ${health.process.network.established}`);
+  if (health.checkedAt) metaParts.push(`检测于 ${formatLocal(health.checkedAt)}`);
+  if (detailHealthMeta) detailHealthMeta.textContent = metaParts.join(" · ");
+
+  const detailParts = [];
+  if (Array.isArray(health.process?.children) && health.process.children.length) {
+    const names = health.process.children
+      .slice(0, 3)
+      .map((c) => c.cmdline || c.comm)
+      .join(" | ");
+    detailParts.push(`子进程 (${health.process.children.length}): ${names}`);
+  }
+  if (health.transcript) {
+    const t = health.transcript;
+    const stepTime = t.lastStepAt ? ` @ ${formatLocal(t.lastStepAt)}` : "";
+    detailParts.push(`Transcript: step ${t.lastStepIndex} (${t.lastStepType} · ${t.lastStepStatus}${stepTime})`);
+  }
+  if (health.cliLog?.lastModifiedAt) {
+    detailParts.push(`CLI 日志更新: ${formatLocal(health.cliLog.lastModifiedAt)}`);
+  }
+  if (detailHealthDetails) {
+    detailHealthDetails.textContent = detailParts.join("  ·  ");
+    detailHealthDetails.hidden = detailParts.length === 0;
+  }
+}
+
+async function fetchDetailHealth(taskId, seq) {
+  if (!taskId || detailHealthInFlight) return;
+  detailHealthInFlight = true;
+  if (detailHealthRefreshBtn) detailHealthRefreshBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/health`);
+    if (!res.ok) throw new Error(res.statusText);
+    const data = await res.json();
+    if (seq !== detailHealthSeq || selectedId !== taskId || detailModal.classList.contains("hidden")) return;
+    if (data?.health) {
+      detailHealthCache.set(taskId, data.health);
+      renderDetailHealth(data.health);
+    }
+  } catch {
+    if (seq !== detailHealthSeq || selectedId !== taskId) return;
+    if (!detailHealthCache.has(taskId) && detailHealthSummary) {
+      detailHealthSummary.textContent = "暂时无法获取运行诊断";
+    }
+  } finally {
+    if (seq === detailHealthSeq) {
+      detailHealthInFlight = false;
+      if (detailHealthRefreshBtn) detailHealthRefreshBtn.disabled = false;
+      const latest = tasks.get(taskId);
+      if (latest && taskIsActive(latest) && selectedId === taskId && !detailModal.classList.contains("hidden")) {
+        clearTimeout(detailHealthTimer);
+        detailHealthTimer = setTimeout(() => void fetchDetailHealth(taskId, seq), DETAIL_HEALTH_POLL_MS);
+      }
+    }
+  }
+}
+
+function syncDetailHealth(task, opts = {}) {
+  if (!detailHealthBar) return;
+  if (!task || !taskIsActive(task) || detailModal.classList.contains("hidden")) {
+    stopDetailHealthPolling();
+    detailHealthBar.hidden = true;
+    return;
+  }
+  detailHealthBar.hidden = false;
+  if (!opts.force && detailHealthTaskId === task.id && (detailHealthTimer || detailHealthInFlight)) {
+    return;
+  }
+  stopDetailHealthPolling();
+  detailHealthTaskId = task.id;
+  const seq = detailHealthSeq;
+  renderDetailHealth(detailHealthCache.get(task.id) || null);
+  void fetchDetailHealth(task.id, seq);
+}
+
 function paintDetail(task) {
   const iter = iterationOf(task);
   const statusText = STATUS_LABEL[task.status] || task.status;
@@ -2444,6 +2565,7 @@ function paintDetail(task) {
   const replyLabel = formatLocal(lastReplyAt(task)) || "—";
   paintLastReply(task);
   paintTaskDuration(task);
+  syncDetailHealth(task);
   detailMetaGrid.replaceChildren(
     metaItem("任务 ID", task.id || "—"),
     metaItem("状态", statusText),
@@ -2566,6 +2688,8 @@ function openMetaViewer() {
 function closeDetail() {
   clearTimeout(detailDurationTimer);
   detailDurationTimer = null;
+  stopDetailHealthPolling();
+  if (detailHealthBar) detailHealthBar.hidden = true;
   cancelDetailTitleEdit();
   infoViewerModal?.classList.add("hidden");
   sidejobsViewerModal?.classList.add("hidden");
@@ -2625,6 +2749,10 @@ detailTitleInput?.addEventListener("keydown", (e) => {
   }
 });
 document.getElementById("btn-open-log").onclick = () => void openLogViewer();
+detailHealthRefreshBtn?.addEventListener("click", () => {
+  const open = selectedId ? tasks.get(selectedId) : null;
+  if (open) syncDetailHealth(open, { force: true });
+});
 document.getElementById("btn-open-meta").onclick = openMetaViewer;
 document.getElementById("btn-open-info").onclick = () => infoViewerModal.classList.remove("hidden");
 sidejobsBtn.onclick = () => sidejobsViewerModal.classList.remove("hidden");
@@ -2849,6 +2977,7 @@ deleteBtn.addEventListener("click", async () => {
   for (const id of data.deleted || []) {
     tasks.delete(id);
     lastAgentLogAt.delete(id);
+    detailHealthCache.delete(id);
     selected.delete(id);
   }
   closeDetail();
@@ -2954,6 +3083,7 @@ document.getElementById("bulk-delete").onclick = async () => {
   for (const id of data.deleted || []) {
     tasks.delete(id);
     lastAgentLogAt.delete(id);
+    detailHealthCache.delete(id);
     selected.delete(id);
     if (selectedId === id) closeDetail();
   }

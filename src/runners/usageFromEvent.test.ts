@@ -129,6 +129,26 @@ describe("runner usage parsers", () => {
     assert.equal(row?.agyStepMs, undefined);
   });
 
+  it("AGY merges stdout duration_seconds if transcript backfill observed the same step_index first", () => {
+    const parse = createUsageParser("agy", () => 0, { resumed: true });
+    // Transcript backfill arrives first (no duration_seconds)
+    parse({ event: "step_update", step_update: {
+      step_type: "agent_response", state: "DONE", step_index: 12, model: "gemini-4-neon-xhigh",
+      usage: { input_tokens: 100, output_tokens: 50, cache_read_tokens: 1000 },
+    } });
+    // Real stdout step_update arrives afterwards with duration_seconds
+    parse({ event: "step_update", step_update: {
+      step_type: "agent_response", state: "DONE", step_index: 12, duration_seconds: 2.5,
+      usage: { input_tokens: 100, output_tokens: 50, cache_read_tokens: 1000 },
+    } });
+    const row = parse({ event: "result", result: { status: "SUCCESS" } });
+    assert.equal(row?.input, 100);
+    assert.equal(row?.output, 50);
+    assert.equal(row?.cacheRead, 1000);
+    assert.equal(row?.agyStepMs, 2500);
+    assert.equal(row?.agyTimedOutput, 50);
+  });
+
   it("AGY preserves failed or aborted rounds without guessing missing token fields", () => {
     const parse = (status: string, usage: object) => createUsageParser("agy", () => 0)({ event: "result", result: {
       status, usage, duration_seconds: -1, error: " Upstream timed out ", response: "not an error diagnostic",

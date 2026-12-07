@@ -264,6 +264,18 @@
           <span class="detail-total-duration" title="各轮执行耗时累计，不含轮次之间等待继续的时间">总耗时 <span id="detail-total-duration">—</span></span>
         </div>
 
+        <div id="detail-health-bar" class="detail-health-bar" hidden aria-live="polite">
+          <span id="detail-health-dot" class="detail-health-dot" aria-hidden="true"></span>
+          <div class="detail-health-content">
+            <div class="detail-health-main">
+              <span id="detail-health-summary" class="detail-health-summary">正在检测运行活性…</span>
+              <span id="detail-health-meta" class="detail-health-meta muted"></span>
+            </div>
+            <div id="detail-health-details" class="detail-health-details muted" hidden></div>
+          </div>
+          <button type="button" class="secondary detail-health-refresh" id="detail-health-refresh" title="刷新运行诊断">刷新诊断</button>
+        </div>
+
         <section class="detail-output-section">
           <div class="section-head">
             <h3>任务进度</h3>
