@@ -653,11 +653,24 @@ async function main() {
         workspaceId: "ws_default", status,
       })) });
       const streams = new Set();
+      const agyTask = countState.tasks.get("count_running");
+      agyTask.kind = "agy";
+      agyTask.sessionId = "agy-session";
       const raceTask = countState.tasks.get("count_stopped");
       raceTask.followups = [{ id: "to-delete", prompt: "旧待办" }];
       let finishDelete;
       let deleteRequests = 0;
       const countServer = createMockServer(countState, (req, res, url) => {
+        const interrupt = url.pathname.match(/^\/api\/tasks\/count_running\/followups\/([^/]+)\/interrupt$/);
+        if (req.method === "POST" && interrupt) {
+          const selected = agyTask.followups.find(({ id }) => id === interrupt[1]);
+          assert.ok(selected);
+          agyTask.followups = agyTask.followups.filter(({ id }) => id !== selected.id);
+          agyTask.iteration++;
+          agyTask.updatedAt = new Date().toISOString();
+          json(res, 200, { task: agyTask });
+          return true;
+        }
         if (req.method === "DELETE" && url.pathname === `/api/tasks/${raceTask.id}/followups/to-delete`) {
           deleteRequests++;
           raceTask.followups = [];
@@ -727,6 +740,55 @@ async function main() {
         assert.equal(dispatches.length, 1);
         assert.ok(dispatches[0].endsWith("/followups/long-head/continue"));
         await closeDetailIfOpen(countPage);
+
+        // AGY queues by default; interrupting a chosen item must be explicit.
+        await countPage.click(`.card[data-id="${agyTask.id}"]`);
+        await countPage.type("#continue-prompt", "AGY 下一轮");
+        await countPage.keyboard.press("Enter");
+        await countPage.waitForSelector(".followup-waiting");
+        assert.equal(await countPage.$eval(".followup-waiting", (el) => el.textContent), "本轮成功后自动发送");
+        assert.equal(await countPage.$(".followup-send"), null);
+        assert.ok(await countPage.$(".followup-remove:not(:disabled)"));
+        assert.ok(await countPage.$("#continue-error[hidden]"));
+        assert.equal(dispatches.length, 1);
+        await countPage.type("#continue-prompt", "AGY 优先续跑");
+        await countPage.keyboard.press("Enter");
+        await countPage.waitForFunction(() => document.querySelectorAll(".followup-interrupt:not(:disabled)").length === 2);
+        const [head, selected] = agyTask.followups;
+        const interruptButton = `.followup-interrupt[data-followup-id="${selected.id}"]`;
+        let interrupts = 0;
+        countPage.on("request", (req) => { if (req.url().endsWith("/interrupt")) interrupts++; });
+        const dismissed = waitDialog(countPage, "dismiss");
+        await countPage.click(interruptButton);
+        assert.match((await dismissed).message, /文件改动不会回滚/);
+        assert.equal(interrupts, 0);
+        const accepted = waitDialog(countPage, "accept");
+        const [interruptRequest] = await Promise.all([
+          countPage.waitForRequest((req) => req.url().endsWith(`/followups/${selected.id}/interrupt`)),
+          countPage.click(interruptButton), accepted,
+        ]);
+        assert.deepEqual(JSON.parse(interruptRequest.postData()), { iteration: 1, sessionId: "agy-session" });
+        await countPage.waitForFunction(() => document.querySelectorAll(".followup-item").length === 1);
+        assert.deepEqual(agyTask.followups, [head]);
+        assert.equal(interrupts, 1);
+
+        // When a running round fails, repaint even though the queue itself hasn't changed.
+        agyTask.status = "failed";
+        agyTask.updatedAt = new Date().toISOString();
+        sendEvent("task_upsert", { task: agyTask });
+        await countPage.waitForSelector(".followup-send:not(:disabled)");
+        assert.equal(await countPage.$eval(".followup-send", (el) => el.textContent), "续跑此待办");
+        assert.equal(await countPage.$(".followup-waiting"), null);
+        await countPage.click(".followup-send");
+        await countPage.waitForFunction(() => document.querySelector("#followup-queue").hidden);
+        assert.equal(agyTask.prompts.at(-1).prompt, "AGY 下一轮");
+        assert.equal(agyTask.sessionId, "agy-session");
+        assert.match(dispatches.at(-1), /\/followups\/[^/]+\/continue$/);
+        assert.equal(dispatches.length, 2);
+        await closeDetailIfOpen(countPage);
+        // Keep E7's remaining count assertions based on the original running fixture.
+        agyTask.status = "running";
+        sendEvent("task_upsert", { task: agyTask });
 
         for (const search of ["AbC123xYz9", "123xY", "ABC123XYZ9", "  aBc123xYz9  ", "状态任务 draft", "搜索回归内容 draft"]) {
           await countPage.evaluate((value) => {

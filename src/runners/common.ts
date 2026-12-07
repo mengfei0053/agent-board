@@ -455,6 +455,7 @@ export function spawnLogged(
       status: "failed",
       error: String(err),
       endedAt: new Date().toISOString(),
+      ...(child.pid === undefined ? { lastEvent: "spawn_error" } : {}),
     });
   });
 

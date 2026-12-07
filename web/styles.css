@@ -2239,7 +2239,19 @@ textarea { resize: vertical; min-height: 96px; }
   gap: 6px;
   margin-left: auto;
 }
+.followup-actions:has(.followup-interrupt) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 68%;
+}
+.followup-waiting {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
 .followup-send,
+.followup-interrupt,
 .followup-remove {
   flex: 0 0 auto;
   width: auto;

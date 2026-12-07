@@ -64,6 +64,8 @@ import {
 import { assertTextLimit, BOARD_FIELD_CHARS, MAX_MODEL_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS } from "./limits.js";
 
 const handles = new Map<string, RunnerHandle>();
+/** Guard manual starts/continues if an AGY interruption times out before exit. */
+const agyExiting = new Map<string, Promise<void>>();
 /** Serializes start/move/stop/continue for one task across awaits. */
 const taskOpTail = new Map<string, Promise<unknown>>();
 let draining = false;
@@ -511,6 +513,7 @@ async function startTaskBody(id: string): Promise<Task> {
   if (t.status === "blocked") {
     throw new Error("task is blocked; stop it before starting again");
   }
+  requireAgyProcessExited(id);
   resolveAllowedDirectory(t.cwd, "cwd");
 
   beginFreshRun(id);
@@ -576,6 +579,7 @@ async function continueTaskBody(
   if (t.status === "queued" || t.status === "running") {
     throw new Error("task is still running; stop it before continue");
   }
+  requireAgyProcessExited(id);
   requireEnabledAgent(t.kind);
   validateGrokOptions(t.kind, { model, thinkingEffort, attachments });
   const nextModel = model === undefined ? t.model : model.trim();
@@ -680,6 +684,8 @@ async function continueTaskBody(
     ...fresh,
     prompt: runnerPrompt,
   };
+  const restoreFollowup = (p: Partial<Task>): Partial<Task> =>
+    followupId ? { ...p, followups: t.followups } : p;
   let handle: RunnerHandle;
   try {
     handle = runner.start(
@@ -688,7 +694,8 @@ async function continueTaskBody(
         onUsage: usageHook(fresh, runId),
         onStatus: (p) => {
           if (currentRunId(id) !== runId) return;
-          applyStatus(id, p);
+          // An asynchronous spawn error also means the CLI never received the queued prompt.
+          applyStatus(id, p.status === "failed" && p.lastEvent === "spawn_error" ? restoreFollowup(p) : p);
         },
         onLog: (line, source) => {
           if (currentRunId(id) !== runId) return;
@@ -699,10 +706,7 @@ async function continueTaskBody(
     );
   } catch (err) {
     // A synchronous launch failure did not hand the prompt to a runner.
-    applyStatus(id, {
-      status: "failed", error: err instanceof Error ? err.message : String(err),
-      ...(followupId ? { followups: t.followups } : {}),
-    });
+    applyStatus(id, restoreFollowup({ status: "failed", error: err instanceof Error ? err.message : String(err) }));
     throw err;
   }
   if (currentRunId(id) !== runId) {
@@ -850,6 +854,69 @@ export function dispatchFollowup(id: string, followupId: string, mode: "steer" |
   });
 }
 
+const INTERRUPT_TIMEOUT_MS = 3_000;
+
+function requireAgyProcessExited(id: string): void {
+  if (agyExiting.has(id)) throw new HttpError(409, "上一轮 AGY 进程尚未退出，待办已保留");
+}
+
+async function waitForRunnerExit(settled: Promise<void>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      settled.then(() => true),
+      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), INTERRUPT_TIMEOUT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function interruptAgyFollowup(id: string, followupId: string, expected: { iteration: number; sessionId: string }): Promise<Task> {
+  return withTaskLock(id, async () => {
+    const task = followupTask(id);
+    if (task.kind !== "agy" || !ACTIVE.includes(task.status) || (task.iteration ?? 1) !== expected.iteration) {
+      throw new HttpError(409, "当前 AGY 轮次已变化，请刷新后重试；待办未发送");
+    }
+    const item = task.followups?.find((f) => f.id === followupId);
+    if (!item) throw new HttpError(404, "待办已不存在");
+    if (!task.sessionId?.trim()) throw new HttpError(409, "尚未取得 AGY 会话 ID，待办已保留");
+    if (task.sessionId !== expected.sessionId) throw new HttpError(409, "AGY 会话已变化，待办未发送");
+    requireAgyProcessExited(id);
+    if (draining) throw new HttpError(503, "看板正在关闭，待办已保留");
+    resolveAllowedDirectory(task.cwd, "cwd");
+    const handle = handles.get(id);
+    if (!handle?.settled) throw new HttpError(409, "无法确认当前 AGY 进程退出，待办已保留");
+
+    const exited = handle.settled.then(() => {
+      if (agyExiting.get(id) === exited) agyExiting.delete(id);
+    }, () => { /* Without a confirmed exit, keep the guard and never resume. */ });
+    agyExiting.set(id, exited);
+    // Suppress terminal callbacks from the cancelled run, including the automatic FIFO dispatch.
+    flushPendingPatch(id);
+    const stoppingRun = bumpRun(id);
+    cancelPendingPatch(id);
+    try {
+      handle.stop(); // spawnLogged sends SIGTERM and escalates to SIGKILL if needed.
+    } catch {
+      throw new HttpError(409, "停止 AGY 进程失败，未启动下一轮；待办已保留");
+    }
+    if (!await waitForRunnerExit(handle.settled).catch(() => false)) {
+      // Do not auto-resume after a timeout. Reconcile the status if the child exits later.
+      void handle.settled.then(() => withTaskLock(id, async () => {
+        if (currentRunId(id) === stoppingRun && handles.get(id) === handle) await stopTaskBody(id, true);
+      })).catch((err) => console.warn("[followup] AGY exit reconciliation failed", id, err));
+      throw new HttpError(504, "等待 AGY 进程退出超时，未启动下一轮；待办已保留");
+    }
+    const stopped = await stopTaskBody(id, true);
+    if (draining) throw new HttpError(503, "看板正在关闭，待办已保留");
+    if (stopped.status !== "stopped" || stopped.sessionId !== task.sessionId) {
+      throw new HttpError(409, "无法确认原 AGY 会话，待办已保留");
+    }
+    return continueTaskBody(id, item.prompt, undefined, undefined, undefined, item.id);
+  });
+}
+
 function scheduleFollowup(id: string): void {
   const runId = currentRunId(id);
   void withTaskLock(id, async () => {
@@ -871,7 +938,7 @@ export function stopTask(id: string): Promise<Task> {
   return withTaskLock(id, () => stopTaskBody(id));
 }
 
-async function stopTaskBody(id: string): Promise<Task> {
+async function stopTaskBody(id: string, processExited = false): Promise<Task> {
   const t = getTask(id);
   if (!t) throw new Error("not found");
   if (t.status === "archived") throw new ArchivedReadonlyError();
@@ -885,7 +952,7 @@ async function stopTaskBody(id: string): Promise<Task> {
   const h = handles.get(id);
   handles.delete(id);
   try {
-    h?.stop();
+    if (!processExited) h?.stop();
   } catch (err) {
     console.warn("[stop] kill failed", id, err);
   }
@@ -1323,6 +1390,7 @@ export function clearHandlesForTests(): void {
   pendingPatch.clear();
   taskRunIds.clear();
   steeredOutputPrefix.clear();
+  agyExiting.clear();
   taskOpTail.clear();
   draining = false;
 }

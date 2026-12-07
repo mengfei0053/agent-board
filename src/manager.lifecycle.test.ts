@@ -10,10 +10,12 @@ import {
   createDraft,
   dispatchFollowup,
   enqueueFollowup,
+  interruptAgyFollowup,
   moveTask,
   resumeSucceededFollowups,
   startTask,
   steerTask,
+  stopTask,
 } from "./manager.js";
 import {
   appendLog,
@@ -27,7 +29,14 @@ import {
 } from "./store.js";
 
 const originalPi = runners.pi;
+const originalAgy = runners.agy;
 let workspaceId = "";
+
+function deferredVoid() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 describe("task operation lock and fresh runs", () => {
   beforeEach(() => {
@@ -40,6 +49,7 @@ describe("task operation lock and fresh runs", () => {
     setDurableDelayForTests(null);
     clearHandlesForTests();
     runners.pi = originalPi;
+    runners.agy = originalAgy;
     disableMemoryStoreForTests();
   });
 
@@ -149,6 +159,117 @@ describe("task operation lock and fresh runs", () => {
     assert.deepEqual(sent, ["first", "second"]);
     assert.deepEqual(getTask(id)?.followups, []);
     assert.deepEqual(getTask(id)?.prompts?.map(p => p.prompt), ["initial", "first", "second"]);
+  });
+
+  it("continues an AGY followup in the original session only after a successful round", async () => {
+    const runs: { sessionId?: string; prompt?: string; hooks: RunnerHooks }[] = [];
+    runners.agy = {
+      start(task, hooks, opts) {
+        runs.push({ sessionId: task.sessionId, prompt: opts?.continuePrompt, hooks });
+        hooks.onStatus({ status: "running", sessionId: "agy-session" });
+        return { stop() {} };
+      },
+    };
+    const { id } = await createDraft({ kind: "agy", workspaceId, prompt: "initial" });
+    await startTask(id);
+    await enqueueFollowup(id, "send later");
+    assert.equal(runs.length, 1);
+    runs[0]!.hooks.onStatus({ status: "succeeded" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(runs.map(({ sessionId, prompt }) => [sessionId, prompt]), [
+      [undefined, undefined], ["agy-session", "send later"],
+    ]);
+    assert.equal(getTask(id)?.iteration, 2);
+    assert.deepEqual(getTask(id)?.followups, []);
+  });
+
+  it("interrupts only the confirmed AGY round, waits for exit, and dispatches the selected followup first", async () => {
+    const sessionId = "agy-original";
+    const pending = deferredVoid();
+    const stopping = deferredVoid();
+    let reportSession = () => {};
+    const runs: { sessionId?: string; prompt?: string }[] = [];
+    runners.agy = {
+      start(task, hooks, opts) {
+        runs.push({ sessionId: task.sessionId, prompt: opts?.continuePrompt });
+        const first = runs.length === 1;
+        hooks.onStatus(first ? { status: "running" } : { status: "running", sessionId });
+        if (first) reportSession = () => hooks.onStatus({ sessionId });
+        return {
+          stop() {
+            if (!first) return;
+            hooks.onStatus({ status: "succeeded" }); // late status must not drain the FIFO head
+            stopping.resolve();
+          },
+          settled: first ? pending.promise : Promise.resolve(),
+        };
+      },
+    };
+    const { id } = await createDraft({ kind: "agy", workspaceId, prompt: "first round" });
+    await startTask(id);
+    await enqueueFollowup(id, "first queued");
+    await enqueueFollowup(id, "selected");
+    const { followups } = await enqueueFollowup(id, "last queued");
+    const selected = followups![1]!;
+    const expected = { iteration: 1, sessionId };
+    await assert.rejects(interruptAgyFollowup(id, selected.id, expected), /尚未取得/);
+    reportSession();
+    await assert.rejects(interruptAgyFollowup(id, selected.id, { ...expected, iteration: 2 }), /轮次已变化/);
+    await assert.rejects(interruptAgyFollowup(id, selected.id, { ...expected, sessionId: "stale" }), /会话已变化/);
+    const request = interruptAgyFollowup(id, selected.id, expected);
+    await stopping.promise;
+    const duplicate = assert.rejects(interruptAgyFollowup(id, selected.id, expected), /轮次已变化/);
+    assert.equal(runs.length, 1);
+    assert.deepEqual(getTask(id)?.followups, followups);
+    pending.resolve();
+    const resumed = await request;
+    await duplicate;
+    assert.equal(resumed.iteration, 2);
+    assert.equal(resumed.sessionId, sessionId);
+    assert.deepEqual(runs, [{ sessionId: undefined, prompt: undefined }, { sessionId, prompt: "selected" }]);
+    assert.deepEqual(resumed.followups, [followups![0], followups![2]]);
+  });
+
+  it("preserves the AGY queue on an exit timeout and blocks manual resume until exit", async () => {
+    const pending = deferredVoid();
+    const sessionId = "agy-slow";
+    let starts = 0;
+    runners.agy = { start(_task, hooks) {
+      starts++;
+      hooks.onStatus({ status: "running", sessionId });
+      return { stop() {}, settled: pending.promise };
+    } };
+    const { id } = await createDraft({ kind: "agy", workspaceId, prompt: "initial" });
+    await startTask(id);
+    const { followups } = await enqueueFollowup(id, "try later");
+    const item = followups![0]!;
+    await assert.rejects(interruptAgyFollowup(id, item.id, { iteration: 1, sessionId }), /退出超时/);
+    assert.deepEqual(getTask(id)?.followups, followups);
+    await stopTask(id);
+    await assert.rejects(dispatchFollowup(id, item.id, "continue"), /尚未退出/);
+    pending.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(starts, 1);
+    await dispatchFollowup(id, item.id, "continue");
+    assert.equal(starts, 2);
+  });
+
+  it("preserves AGY queue order when resuming fails before the CLI starts", async () => {
+    const sessionId = "agy-fail";
+    let starts = 0;
+    runners.agy = { start(_task, hooks) {
+      if (++starts === 1) hooks.onStatus({ status: "running", sessionId });
+      else queueMicrotask(() => hooks.onStatus({ status: "failed", lastEvent: "spawn_error" }));
+      return { stop() {}, settled: Promise.resolve() };
+    } };
+    const { id } = await createDraft({ kind: "agy", workspaceId, prompt: "initial" });
+    await startTask(id);
+    await enqueueFollowup(id, "first");
+    const { followups } = await enqueueFollowup(id, "selected");
+    await interruptAgyFollowup(id, followups![1]!.id, { iteration: 1, sessionId });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(getTask(id)?.status, "failed");
+    assert.deepEqual(getTask(id)?.followups, followups);
   });
 
   it("resumes a persisted successful queue but leaves a failed task for manual retry", async () => {

@@ -1,6 +1,6 @@
 import { after, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTestDb, stopTestDb } from "./harness.js";
@@ -147,6 +147,68 @@ process.stdout.write(final);
     assert.equal(entry.provider, null);
     assert.equal(entry.cacheWrite, null);
   }
+});
+
+it("interrupts a real AGY fixture via HTTP and resumes the stored prompt only after the child exits", { timeout: 10_000 }, async (t) => {
+  const { initStore, flushPersist, getDefaultWorkspaceId, getTask } = await import("../../src/store.js");
+  const { createDraft, startTask, stopTask } = await import("../../src/manager.js");
+  const { _resetCliPathOverridesForTests } = await import("../../src/cliPaths.js");
+  await initStore();
+  const root = await mkdtemp(join(tmpdir(), "board-agy-interrupt-"));
+  const cli = join(root, "agy");
+  const trace = join(root, "trace");
+  let taskId: string | undefined;
+  t.after(async () => {
+    if (taskId && ["queued", "running", "blocked"].includes(getTask(taskId)?.status ?? "")) await stopTask(taskId);
+    _resetCliPathOverridesForTests();
+    await flushPersist();
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(cli, `#!${process.execPath}
+const fs = require("node:fs");
+const trace = ${JSON.stringify(trace)};
+const args = process.argv.slice(2);
+const result = () => console.log(JSON.stringify({ event: "result", result: {status: "SUCCESS", response: "done"} }));
+if (args.includes("--resume")) {
+  const [oldPid] = fs.readFileSync(trace, "utf8").split("\\n");
+  try { process.kill(Number(oldPid), 0); process.exit(10); } catch (err) { if (err.code !== "ESRCH") throw err; }
+  fs.appendFileSync(trace, "resumed " + args[args.indexOf("--resume") + 1] + " " + args.find(x => x.startsWith("--print=")) + "\\n");
+  result();
+} else {
+  fs.writeFileSync(trace, String(process.pid) + "\\n");
+  process.on("SIGTERM", () => setTimeout(() => { fs.appendFileSync(trace, "exited\\n"); process.exit(0); }, 60));
+  console.log(JSON.stringify({ event: "init", conversation_id: "real-agy-session" }));
+  setInterval(() => {}, 1000);
+}
+`, { mode: 0o755 });
+  _resetCliPathOverridesForTests({ agy: cli });
+  const task = await createDraft({ kind: "agy", workspaceId: getDefaultWorkspaceId(), prompt: "initial" });
+  taskId = task.id;
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 300; i++) {
+      if (check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.fail("Timed out waiting for AGY fixture");
+  };
+  const post = (path: string, body: unknown) => app.request(path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  await startTask(task.id);
+  await until(() => getTask(task.id)?.sessionId === "real-agy-session");
+  const queue = `/api/tasks/${task.id}/followups`;
+  const added = await post(queue, { prompt: "selected next turn" });
+  assert.equal(added.status, 200);
+  const { id } = (await added.json()).task.followups[0];
+  const endpoint = `${queue}/${id}/interrupt`;
+  assert.equal((await post(endpoint, { iteration: 0, sessionId: "real-agy-session" })).status, 400);
+  assert.equal((await post(endpoint, { iteration: 2, sessionId: "real-agy-session" })).status, 409);
+  const resumed = await post(endpoint, { iteration: 1, sessionId: "real-agy-session" });
+  assert.equal(resumed.status, 200, await resumed.text());
+  await until(() => getTask(task.id)?.status === "succeeded");
+  assert.equal(getTask(task.id)?.iteration, 2);
+  assert.deepEqual(getTask(task.id)?.followups, []);
+  assert.match(await readFile(trace, "utf8"), /^\d+\nexited\nresumed real-agy-session --print=selected next turn\n$/);
 });
 
 it("imports linked Pi descendants once and counts failed attempts with known outcomes", async (t) => {

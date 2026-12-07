@@ -18,6 +18,7 @@ import {
   deleteFollowup,
   dispatchFollowup,
   enqueueFollowup,
+  interruptAgyFollowup,
   moveTask,
   removeTasks,
   presentBoardTask,
@@ -713,6 +714,21 @@ for (const mode of ["steer", "continue"] as const) {
     }
   });
 }
+
+app.post("/api/tasks/:id/followups/:followupId/interrupt", async (c) => {
+  try {
+    const body = await readJsonObject(c);
+    const { iteration } = body;
+    if (typeof iteration !== "number" || !Number.isSafeInteger(iteration) || iteration < 1) {
+      throw new HttpError(400, "iteration must be a positive integer");
+    }
+    const sessionId = requireString(body, "sessionId", { required: true, max: 256 }).trim();
+    const task = await interruptAgyFollowup(c.req.param("id"), c.req.param("followupId"), { iteration, sessionId });
+    return c.json({ task });
+  } catch (err) {
+    return taskMutationError(c, err);
+  }
+});
 
 app.get("/api/events", (c) => {
   return streamSSE(c, async (stream) => {

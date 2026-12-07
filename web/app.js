@@ -1558,7 +1558,10 @@ function renderFollowupQueue(task) {
   if (!followupQueueEl) return;
   const items = task?.followups || [];
   const disabled = pendingPromptActions.has(task?.id) || task?.status === "archived";
-  const sig = JSON.stringify([task?.id, disabled, items]);
+  const agy = task?.kind === "agy";
+  const waitingForSuccess = agy && taskIsActive(task);
+  const hasSession = Boolean(task?.sessionId?.trim());
+  const sig = JSON.stringify([task?.id, disabled, agy, waitingForSuccess, hasSession, items]);
   if (!items.length) {
     lastFollowupSig = "";
     followupQueueEl.replaceChildren();
@@ -1582,14 +1585,29 @@ function renderFollowupQueue(task) {
     body.textContent = prompt;
     const actions = document.createElement("div");
     actions.className = "followup-actions";
-    const send = document.createElement("button");
-    send.type = "button";
-    send.className = "secondary followup-send";
-    send.dataset.followupId = id;
-    send.setAttribute("aria-label", "发送至当前会话，不打断任务");
-    send.title = "发送至当前会话，不打断任务";
-    send.disabled = disabled;
-    send.textContent = "发送至当前会话";
+    if (waitingForSuccess) {
+      const waiting = document.createElement("span");
+      waiting.className = "followup-waiting";
+      waiting.textContent = "本轮成功后自动发送";
+      const interrupt = document.createElement("button");
+      interrupt.type = "button";
+      interrupt.className = "secondary followup-interrupt";
+      interrupt.dataset.followupId = id;
+      interrupt.textContent = "中断本轮并续跑";
+      interrupt.title = hasSession ? "停止当前轮，退出后用原 AGY 会话续跑" : "等待 AGY 建立会话后才可中断并续跑";
+      interrupt.disabled = disabled || !hasSession;
+      actions.append(waiting, interrupt);
+    } else {
+      const send = document.createElement("button");
+      send.type = "button";
+      send.className = "secondary followup-send";
+      send.dataset.followupId = id;
+      send.textContent = agy ? "续跑此待办" : "发送至当前会话";
+      send.title = agy ? "立即续跑此待办，优先沿用原会话" : "发送至当前会话，不打断任务";
+      send.setAttribute("aria-label", send.title);
+      send.disabled = disabled;
+      actions.append(send);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "secondary secondary-danger followup-remove";
@@ -1598,7 +1616,7 @@ function renderFollowupQueue(task) {
     remove.title = "删除待办";
     remove.disabled = disabled;
     remove.textContent = "删除待办";
-    actions.append(send, remove);
+    actions.append(remove);
     item.append(order, body, actions);
     followupQueueEl.append(item);
   }
@@ -3068,8 +3086,15 @@ followupQueueEl?.addEventListener("click", (e) => {
   const id = btn?.dataset.followupId;
   if (!task || task.status === "archived" || !agentEnabled(task.kind) || !task.followups?.some((item) => item.id === id)) return;
   const path = `followups/${encodeURIComponent(id)}`;
-  if (btn.classList.contains("followup-send")) {
-    void submitPromptAction(task, `${path}/steer`, continueOptions());
+  if (!btn || btn.disabled || pendingPromptActions.has(task.id)) return;
+  if (btn.classList.contains("followup-interrupt")) {
+    if (task.kind !== "agy" || !taskIsActive(task) || !task.sessionId?.trim()) return;
+    if (!window.confirm("中断当前 AGY 轮次并续跑此待办？已执行的操作和文件改动不会回滚，其他待办将保留。")) return;
+    void submitPromptAction(task, `${path}/interrupt`, { iteration: iterationOf(task), sessionId: task.sessionId });
+  } else if (btn.classList.contains("followup-send")) {
+    if (task.kind === "agy" && taskIsActive(task)) return;
+    const mode = task.kind === "agy" ? "continue" : "steer";
+    void submitPromptAction(task, `${path}/${mode}`, continueOptions());
   } else {
     void submitPromptAction(task, path);
   }
