@@ -778,11 +778,11 @@ export async function readAgentModels(
 }
 
 /**
- * Fetch models and supported thinking efforts for every supported agent on startup.
+ * Fetch models and supported thinking efforts for every supported CLI agent.
  * Replaces that agent's available models in `agent_models` on success; leaves
  * existing DB rows untouched when fetching for that agent fails or returns empty.
  */
-export async function syncAgentModelsOnStartup(
+export async function syncAgentModels(
   fetcher: AgentModelFetcher = fetchAgentModelsFromCli,
 ): Promise<{ updated: AgentKind[]; failed: AgentKind[] }> {
   const updated: AgentKind[] = [];

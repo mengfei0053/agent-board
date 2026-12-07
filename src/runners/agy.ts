@@ -11,7 +11,7 @@ export function buildAgyArgs(
   opts?: Pick<RunnerStartOptions, "continuePrompt">,
 ): string[] {
   const followUp = opts?.continuePrompt?.trim();
-  const args = ["--output-format", "stream-json"];
+  const args = ["--output-format", "stream-json", "--dangerously-skip-permissions"];
   if (followUp && task.sessionId) args.push("--resume", task.sessionId);
   if (task.model) args.push("--model", task.model);
   if (task.thinkingEffort) args.push("--effort", task.thinkingEffort);

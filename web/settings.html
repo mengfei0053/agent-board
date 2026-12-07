@@ -138,6 +138,11 @@
                 <div class="settings-kind-tabs" id="agent-tabs" role="tablist" aria-label="选择 Agent"></div>
               </header>
 
+              <div>
+                <button type="button" class="secondary settings-compact-btn" id="btn-refresh-models" aria-describedby="refresh-models-hint">更新模型列表</button>
+                <p id="refresh-models-hint" class="settings-block-desc">使用已保存的配置重新拉取各 CLI Agent 的可用模型。刚修改 CLI 路径或代理时，请先保存设置。</p>
+                <p id="refresh-models-status" class="settings-status muted" role="status"></p>
+              </div>
               <div id="agent-panels" class="settings-agent-panels"></div>
               <div id="grok-bot-setting" hidden>
                 <label class="settings-row settings-row-toggle">

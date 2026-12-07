@@ -19,49 +19,97 @@ private val boardIdPattern = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 val AGENT_KINDS = listOf("pi", "claude", "cursor", "devin", "codex", "kimi", "agy", "grok")
 
-fun agentEnabled(kind: String?, grokEnabled: Boolean): Boolean = kind != "grok" || grokEnabled
+fun agentEnabled(
+    kind: String?,
+    grokEnabled: Boolean,
+): Boolean = kind != "grok" || grokEnabled
 
-fun agentLabel(kind: String): String = when (kind) {
-    "grok" -> "Grok Bot"
-    "agy" -> "Antigravity CLI (agy)"
-    else -> kind
-}
+fun agentLabel(kind: String): String =
+    when (kind) {
+        "grok" -> "Grok Bot"
+        "agy" -> "Antigravity CLI (agy)"
+        else -> kind
+    }
 
 fun newMessageId(): String = "m" + UUID.randomUUID().toString().replace("-", "")
 
 fun newIdempotencyKey(): String = "ph" + UUID.randomUUID().toString().replace("-", "")
 
-fun helloEnvelope(id: String, ts: Long, token: String, name: String): Envelope = frame(
-    id, ts, "client.hello", buildJsonObject {
-        put("token", token)
-        put("name", name)
-    },
-)
+fun helloEnvelope(
+    id: String,
+    ts: Long,
+    token: String,
+    name: String,
+): Envelope =
+    frame(
+        id,
+        ts,
+        "client.hello",
+        buildJsonObject {
+            put("token", token)
+            put("name", name)
+        },
+    )
 
-fun boardListEnvelope(id: String, ts: Long): Envelope = frame(id, ts, "board.list", JsonObject(emptyMap()))
+fun boardListEnvelope(
+    id: String,
+    ts: Long,
+): Envelope = frame(id, ts, "board.list", JsonObject(emptyMap()))
 
-fun subTasksEnvelope(id: String, ts: Long, boardId: String): Envelope = frame(
-    id, ts, "sub.tasks", buildJsonObject { put("boardId", boardId) },
-)
+fun subTasksEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+): Envelope =
+    frame(
+        id,
+        ts,
+        "sub.tasks",
+        buildJsonObject { put("boardId", boardId) },
+    )
 
-fun subLogsEnvelope(id: String, ts: Long, boardId: String, taskId: String): Envelope = frame(
-    id, ts, "sub.logs", buildJsonObject {
-        put("boardId", boardId)
-        put("taskId", taskId)
-    },
-)
+fun subLogsEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+    taskId: String,
+): Envelope =
+    frame(
+        id,
+        ts,
+        "sub.logs",
+        buildJsonObject {
+            put("boardId", boardId)
+            put("taskId", taskId)
+        },
+    )
 
-fun lookupEnvelope(id: String, ts: Long, boardId: String, idempotencyKey: String, cmd: String): Envelope = frame(
-    id, ts, "cmd.lookup", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("cmd", cmd)
-    },
-)
+fun lookupEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+    idempotencyKey: String,
+    cmd: String,
+): Envelope =
+    frame(
+        id,
+        ts,
+        "cmd.lookup",
+        buildJsonObject {
+            put("boardId", boardId)
+            put("idempotencyKey", idempotencyKey)
+            put("cmd", cmd)
+        },
+    )
 
 sealed interface Validated<out T> {
-    data class Ok<T>(val value: T) : Validated<T>
-    data class Invalid(val message: String) : Validated<Nothing>
+    data class Ok<T>(
+        val value: T,
+    ) : Validated<T>
+
+    data class Invalid(
+        val message: String,
+    ) : Validated<Nothing>
 }
 
 // Match Board createDraft's prompt preview while keeping cmd.create compatible with older relays.
@@ -122,19 +170,26 @@ fun validateCreate(
     }
     val attachmentError = validateOutgoingAttachments(attachments)
     if (attachmentError != null) return Validated.Invalid(attachmentError)
-    return Validated.Ok(frame(id, ts, "cmd.create", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("title", cleanTitle.ifEmpty { defaultCreateTitle(cleanPrompt) })
-        put("prompt", cleanPrompt)
-        put("agent", agent)
-        put("cwd", cwd)
-        if (cleanModel.isNotEmpty()) put("model", cleanModel)
-        if (cleanEffort.isNotEmpty()) put("thinkingEffort", cleanEffort)
-        if (attachments.isNotEmpty()) put("attachments", attachmentsJsonArray(attachments))
-        if (useGitWorktree) put("useGitWorktree", true)
-        if (!workspaceId.isNullOrBlank()) put("workspaceId", workspaceId)
-    }))
+    return Validated.Ok(
+        frame(
+            id,
+            ts,
+            "cmd.create",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("title", cleanTitle.ifEmpty { defaultCreateTitle(cleanPrompt) })
+                put("prompt", cleanPrompt)
+                put("agent", agent)
+                put("cwd", cwd)
+                if (cleanModel.isNotEmpty()) put("model", cleanModel)
+                if (cleanEffort.isNotEmpty()) put("thinkingEffort", cleanEffort)
+                if (attachments.isNotEmpty()) put("attachments", attachmentsJsonArray(attachments))
+                if (useGitWorktree) put("useGitWorktree", true)
+                if (!workspaceId.isNullOrBlank()) put("workspaceId", workspaceId)
+            },
+        ),
+    )
 }
 
 fun validateWorkspaceCreate(
@@ -157,12 +212,19 @@ fun validateWorkspaceCreate(
     if (!visibleKey.matches(idempotencyKey)) {
         return Validated.Invalid("idempotencyKey must be 8-80 visible ASCII characters")
     }
-    return Validated.Ok(frame(id, ts, "cmd.workspace.create", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("name", cleanName)
-        put("path", cleanPath)
-    }))
+    return Validated.Ok(
+        frame(
+            id,
+            ts,
+            "cmd.workspace.create",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("name", cleanName)
+                put("path", cleanPath)
+            },
+        ),
+    )
 }
 
 fun validateWorkspaceDelete(
@@ -177,19 +239,27 @@ fun validateWorkspaceDelete(
     if (!visibleKey.matches(idempotencyKey)) {
         return Validated.Invalid("idempotencyKey must be 8-80 visible ASCII characters")
     }
-    return Validated.Ok(frame(id, ts, "cmd.workspace.delete", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("workspaceId", workspaceId)
-    }))
+    return Validated.Ok(
+        frame(
+            id,
+            ts,
+            "cmd.workspace.delete",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("workspaceId", workspaceId)
+            },
+        ),
+    )
 }
 
 private fun isReadableText(value: String): Boolean = value.none { it.code in 0..31 || it.code == 127 }
 
-private fun isPromptText(value: String): Boolean = value.none {
-    val code = it.code
-    code == 0 || code == 127 || (code < 32 && code != 9 && code != 10 && code != 13)
-}
+private fun isPromptText(value: String): Boolean =
+    value.none {
+        val code = it.code
+        code == 0 || code == 127 || (code < 32 && code != 9 && code != 10 && code != 13)
+    }
 
 /** Phone continue carries a non-blank prompt or at least one attachment. */
 const val CAP_TASK_STEER = "task.steer"
@@ -284,13 +354,20 @@ fun validateArchiveList(
     if (limit !in 1..50) return Validated.Invalid("limit is invalid")
     if (cursor != null && !archiveCursorPattern.matches(cursor)) return Validated.Invalid("cursor is invalid")
     if (!workspaceId.isNullOrEmpty() && !isWorkspaceId(workspaceId)) return Validated.Invalid("workspaceId is invalid")
-    return Validated.Ok(frame(id, ts, "cmd.archive.list", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("limit", limit)
-        if (!cursor.isNullOrBlank()) put("cursor", cursor)
-        if (!workspaceId.isNullOrEmpty()) put("workspaceId", workspaceId)
-    }))
+    return Validated.Ok(
+        frame(
+            id,
+            ts,
+            "cmd.archive.list",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("limit", limit)
+                if (!cursor.isNullOrBlank()) put("cursor", cursor)
+                if (!workspaceId.isNullOrEmpty()) put("workspaceId", workspaceId)
+            },
+        ),
+    )
 }
 
 fun validateDetail(
@@ -328,16 +405,23 @@ private fun validateTaskCommand(
     if (!visibleKey.matches(idempotencyKey)) {
         return Validated.Invalid("idempotencyKey must be 8-80 visible ASCII characters")
     }
-    return Validated.Ok(frame(id, ts, type, buildJsonObject {
-        put("boardId", boardId)
-        put("taskId", taskId)
-        put("idempotencyKey", idempotencyKey)
-        if (!reason.isNullOrBlank()) put("reason", reason.take(500))
-        if (prompt.isNotBlank()) put("prompt", prompt)
-        if (!model.isNullOrBlank()) put("model", model)
-        if (!thinkingEffort.isNullOrBlank()) put("thinkingEffort", thinkingEffort)
-        if (attachments.isNotEmpty()) put("attachments", attachmentsJsonArray(attachments))
-    }))
+    return Validated.Ok(
+        frame(
+            id,
+            ts,
+            type,
+            buildJsonObject {
+                put("boardId", boardId)
+                put("taskId", taskId)
+                put("idempotencyKey", idempotencyKey)
+                if (!reason.isNullOrBlank()) put("reason", reason.take(500))
+                if (prompt.isNotBlank()) put("prompt", prompt)
+                if (!model.isNullOrBlank()) put("model", model)
+                if (!thinkingEffort.isNullOrBlank()) put("thinkingEffort", thinkingEffort)
+                if (attachments.isNotEmpty()) put("attachments", attachmentsJsonArray(attachments))
+            },
+        ),
+    )
 }
 
 private fun validateOutgoingAttachments(attachments: List<OutgoingAttachment>): String? {
@@ -356,16 +440,19 @@ private fun validateOutgoingAttachments(attachments: List<OutgoingAttachment>): 
     return null
 }
 
-private fun attachmentsJsonArray(attachments: List<OutgoingAttachment>) = buildJsonArray {
-    attachments.forEach { att ->
-        add(buildJsonObject {
-            put("originalName", att.originalName.trim())
-            if (att.mime.isNotBlank()) put("mime", att.mime.trim())
-            if (att.size > 0L) put("size", att.size)
-            put("data", att.dataBase64.trim())
-        })
+private fun attachmentsJsonArray(attachments: List<OutgoingAttachment>) =
+    buildJsonArray {
+        attachments.forEach { att ->
+            add(
+                buildJsonObject {
+                    put("originalName", att.originalName.trim())
+                    if (att.mime.isNotBlank()) put("mime", att.mime.trim())
+                    if (att.size > 0L) put("size", att.size)
+                    put("data", att.dataBase64.trim())
+                },
+            )
+        }
     }
-}
 
 fun isLocalPath(value: String): Boolean {
     if (value.isBlank() || value.length > 1024) return false
@@ -374,6 +461,9 @@ fun isLocalPath(value: String): Boolean {
     return true
 }
 
-private fun frame(id: String, ts: Long, type: String, payload: JsonObject): Envelope {
-    return Envelope(v = 1, id = id, type = type, ts = ts, payload = payload)
-}
+private fun frame(
+    id: String,
+    ts: Long,
+    type: String,
+    payload: JsonObject,
+): Envelope = Envelope(v = 1, id = id, type = type, ts = ts, payload = payload)

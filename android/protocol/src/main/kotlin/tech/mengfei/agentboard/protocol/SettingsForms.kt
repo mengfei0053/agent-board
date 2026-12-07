@@ -8,7 +8,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-data class QuickPromptChip(val id: String, val label: String, val content: String)
+data class QuickPromptChip(
+    val id: String,
+    val label: String,
+    val content: String,
+)
 
 data class AgentModelItem(
     val model: String,
@@ -21,19 +25,29 @@ data class AgentModelCatalog(
     val modelHistory: Map<String, List<String>> = emptyMap(),
 )
 
-val DEFAULT_THINKING_EFFORTS_BY_KIND: Map<String, List<String>> = mapOf(
-    "pi" to listOf("off", "minimal", "low", "medium", "high", "xhigh", "max"),
-    "claude" to listOf("low", "medium", "high", "xhigh", "max"),
-    "cursor" to listOf("low", "medium", "high", "xhigh", "max"),
-    "devin" to listOf("low", "medium", "high", "xhigh", "max"),
-    "codex" to listOf("low", "medium", "high", "xhigh", "max"),
-    "kimi" to emptyList(),
-    "agy" to listOf("low", "medium", "high", "xhigh", "max"),
-)
+val DEFAULT_THINKING_EFFORTS_BY_KIND: Map<String, List<String>> =
+    mapOf(
+        "pi" to listOf("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+        "claude" to listOf("low", "medium", "high", "xhigh", "max"),
+        "cursor" to listOf("low", "medium", "high", "xhigh", "max"),
+        "devin" to listOf("low", "medium", "high", "xhigh", "max"),
+        "codex" to listOf("low", "medium", "high", "xhigh", "max"),
+        "kimi" to emptyList(),
+        "agy" to listOf("low", "medium", "high", "xhigh", "max"),
+    )
 
-private val EFFORT_CANONICAL_ORDER = listOf(
-    "none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-)
+private val EFFORT_CANONICAL_ORDER =
+    listOf(
+        "none",
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    )
 
 val BOARD_AGENT_KEYS = listOf("codex", "agent", "pi", "claude", "devin", "kimi", "agy")
 val BOARD_PROXY_KEYS = listOf("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
@@ -45,14 +59,23 @@ data class AgentSettingsForm(
     val proxies: Map<String, String>,
 )
 
-data class GrokBotSettings(val enabled: Boolean, val slug: String) {
+data class GrokBotSettings(
+    val enabled: Boolean,
+    val slug: String,
+) {
     val valid: Boolean get() = (!enabled && slug.isEmpty()) || SLUG.matches(slug)
     val available: Boolean get() = enabled && valid
 
-    private companion object { val SLUG = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?") }
+    private companion object {
+        val SLUG = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+    }
 }
 
-data class BoardSettingsForm(val agents: Map<String, AgentSettingsForm>, val codexSandbox: Boolean, val grokBot: GrokBotSettings? = null)
+data class BoardSettingsForm(
+    val agents: Map<String, AgentSettingsForm>,
+    val codexSandbox: Boolean,
+    val grokBot: GrokBotSettings? = null,
+)
 
 /** Only use a complete document so saving a partial response cannot clear overrides. */
 fun readBoardSettingsForm(payload: JsonObject): BoardSettingsForm? {
@@ -71,37 +94,78 @@ fun readBoardSettingsForm(payload: JsonObject): BoardSettingsForm? {
             val proxy = proxies.obj(proxyKey) ?: return null
             overrides[proxyKey] = proxy.text("override") ?: return null
         }
-        agents[key] = AgentSettingsForm(cli.text("override") ?: return null, cli.text("default") ?: return null,
-            cli.text("resolved"), overrides)
+        agents[key] =
+            AgentSettingsForm(
+                cli.text("override") ?: return null,
+                cli.text("default") ?: return null,
+                cli.text("resolved"),
+                overrides,
+            )
     }
-    val grok = settings.obj("grokBot")?.let { obj ->
-        val enabled = (obj["enabled"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: return@let null
-        GrokBotSettings(enabled, obj.text("slug") ?: return@let null)
-    }
+    val grok =
+        settings.obj("grokBot")?.let { obj ->
+            val enabled = (obj["enabled"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: return@let null
+            GrokBotSettings(enabled, obj.text("slug") ?: return@let null)
+        }
     return BoardSettingsForm(agents, sandbox, grok)
 }
 
 fun settingsPutFormEnvelope(
-    id: String, ts: Long, boardId: String, prompts: List<QuickPromptChip>,
-    form: BoardSettingsForm, idempotencyKey: String,
+    id: String,
+    ts: Long,
+    boardId: String,
+    prompts: List<QuickPromptChip>,
+    form: BoardSettingsForm,
+    idempotencyKey: String,
 ): Envelope {
     val base = settingsPutPromptsEnvelope(id, ts, boardId, prompts, idempotencyKey)
     val agentKeys = BOARD_AGENT_KEYS.filter { it in form.agents }
-    return base.copy(payload = JsonObject(base.payload + buildJsonObject {
-        put("cliPaths", buildJsonObject {
-            agentKeys.forEach { key -> put(key, form.agents.getValue(key).cliPath) }
-        })
-        put("proxyEnv", buildJsonObject {
-            agentKeys.forEach { key -> put(key, buildJsonObject {
-                BOARD_PROXY_KEYS.forEach { proxy -> put(proxy, form.agents.getValue(key).proxies.getValue(proxy)) }
-            }) }
-        })
-        put("codexSandbox", form.codexSandbox)
-        form.grokBot?.let { bot ->
-            require(bot.valid) { "Invalid Grok Bot slug" }
-            put("grokBot", buildJsonObject { put("enabled", bot.enabled); put("slug", bot.slug) })
-        }
-    }))
+    return base.copy(
+        payload =
+            JsonObject(
+                base.payload +
+                    buildJsonObject {
+                        put(
+                            "cliPaths",
+                            buildJsonObject {
+                                agentKeys.forEach { key -> put(key, form.agents.getValue(key).cliPath) }
+                            },
+                        )
+                        put(
+                            "proxyEnv",
+                            buildJsonObject {
+                                agentKeys.forEach { key ->
+                                    put(
+                                        key,
+                                        buildJsonObject {
+                                            BOARD_PROXY_KEYS.forEach { proxy ->
+                                                put(
+                                                    proxy,
+                                                    form.agents
+                                                        .getValue(key)
+                                                        .proxies
+                                                        .getValue(proxy),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        put("codexSandbox", form.codexSandbox)
+                        form.grokBot?.let { bot ->
+                            require(bot.valid) { "Invalid Grok Bot slug" }
+                            put(
+                                "grokBot",
+                                buildJsonObject {
+                                    put("enabled", bot.enabled)
+                                    put("slug", bot.slug)
+                                },
+                            )
+                        }
+                    },
+            ),
+    )
 }
 
 data class WorkspaceSettingsForm(
@@ -113,15 +177,33 @@ data class WorkspaceSettingsForm(
     val git: WorkspaceGitSummary? = null,
 )
 
-data class WorkspaceGitSummary(val branch: String?, val dirty: Boolean, val repoCount: Int, val error: String?)
+data class WorkspaceGitSummary(
+    val branch: String?,
+    val dirty: Boolean,
+    val repoCount: Int,
+    val error: String?,
+)
 
-fun workspaceGetEnvelope(id: String, ts: Long, boardId: String, workspaceId: String, idempotencyKey: String): Validated<Envelope> {
+fun workspaceGetEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+    workspaceId: String,
+    idempotencyKey: String,
+): Validated<Envelope> {
     if (!isWorkspaceId(workspaceId)) return Validated.Invalid("workspaceId is invalid")
-    return Validated.Ok(settingsFrame(id, ts, "cmd.workspace.get", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("workspaceId", workspaceId)
-    }))
+    return Validated.Ok(
+        settingsFrame(
+            id,
+            ts,
+            "cmd.workspace.get",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("workspaceId", workspaceId)
+            },
+        ),
+    )
 }
 
 fun workspaceUpdateEnvelope(
@@ -135,28 +217,54 @@ fun workspaceUpdateEnvelope(
     if (!isWorkspaceId(workspaceId)) return Validated.Invalid("workspaceId is invalid")
     val name = form.name.trim()
     if (name.isEmpty() || name.length > 200) return Validated.Invalid("name is required, up to 200 characters")
-    return Validated.Ok(settingsFrame(id, ts, "cmd.workspace.update", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-        put("workspaceId", workspaceId)
-        put("name", name)
-        put("path", form.path.trim())
-        put("settings", buildJsonObject {
-            put("systemPrompt", form.systemPrompt)
-            put("skills", buildJsonArray {
-                form.skills.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(JsonPrimitive(it)) }
-            })
-            put("mcp", form.mcp)
-        })
-    }))
+    return Validated.Ok(
+        settingsFrame(
+            id,
+            ts,
+            "cmd.workspace.update",
+            buildJsonObject {
+                put("boardId", boardId)
+                put("idempotencyKey", idempotencyKey)
+                put("workspaceId", workspaceId)
+                put("name", name)
+                put("path", form.path.trim())
+                put(
+                    "settings",
+                    buildJsonObject {
+                        put("systemPrompt", form.systemPrompt)
+                        put(
+                            "skills",
+                            buildJsonArray {
+                                form.skills
+                                    .split('\n')
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .forEach { add(JsonPrimitive(it)) }
+                            },
+                        )
+                        put("mcp", form.mcp)
+                    },
+                )
+            },
+        ),
+    )
 }
 
-fun settingsGetEnvelope(id: String, ts: Long, boardId: String, idempotencyKey: String): Envelope = settingsFrame(
-    id, ts, "cmd.settings.get", buildJsonObject {
-        put("boardId", boardId)
-        put("idempotencyKey", idempotencyKey)
-    },
-)
+fun settingsGetEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+    idempotencyKey: String,
+): Envelope =
+    settingsFrame(
+        id,
+        ts,
+        "cmd.settings.get",
+        buildJsonObject {
+            put("boardId", boardId)
+            put("idempotencyKey", idempotencyKey)
+        },
+    )
 
 fun settingsPutPromptsEnvelope(
     id: String,
@@ -164,28 +272,52 @@ fun settingsPutPromptsEnvelope(
     boardId: String,
     prompts: List<QuickPromptChip>,
     idempotencyKey: String,
-): Envelope = settingsFrame(id, ts, "cmd.settings.put", buildJsonObject {
-    put("boardId", boardId)
-    put("idempotencyKey", idempotencyKey)
-    put("quickPrompts", buildJsonArray {
-        prompts.forEach { prompt ->
-            add(buildJsonObject {
-                put("id", prompt.id)
-                put("label", prompt.label)
-                put("content", prompt.content)
-            })
-        }
-    })
-})
-
-fun archiveWriteEnvelope(id: String, ts: Long, boardId: String, taskId: String, idempotencyKey: String): Validated<Envelope> {
-    return validateStop(id, ts, boardId, taskId, idempotencyKey).let { validated ->
-        if (validated is Validated.Invalid) return validated
-        Validated.Ok(settingsFrame(id, ts, "cmd.archive", buildJsonObject {
+): Envelope =
+    settingsFrame(
+        id,
+        ts,
+        "cmd.settings.put",
+        buildJsonObject {
             put("boardId", boardId)
             put("idempotencyKey", idempotencyKey)
-            put("taskId", taskId)
-        }))
+            put(
+                "quickPrompts",
+                buildJsonArray {
+                    prompts.forEach { prompt ->
+                        add(
+                            buildJsonObject {
+                                put("id", prompt.id)
+                                put("label", prompt.label)
+                                put("content", prompt.content)
+                            },
+                        )
+                    }
+                },
+            )
+        },
+    )
+
+fun archiveWriteEnvelope(
+    id: String,
+    ts: Long,
+    boardId: String,
+    taskId: String,
+    idempotencyKey: String,
+): Validated<Envelope> {
+    return validateStop(id, ts, boardId, taskId, idempotencyKey).let { validated ->
+        if (validated is Validated.Invalid) return validated
+        Validated.Ok(
+            settingsFrame(
+                id,
+                ts,
+                "cmd.archive",
+                buildJsonObject {
+                    put("boardId", boardId)
+                    put("idempotencyKey", idempotencyKey)
+                    put("taskId", taskId)
+                },
+            ),
+        )
     }
 }
 
@@ -205,11 +337,12 @@ fun readWorkspaceSettingsForm(payload: JsonObject): WorkspaceSettingsForm? {
         if (!primitive.isString) return null
         lines.add(primitive.content)
     }
-    val git = workspace.obj("git")?.let {
-        val dirty = it.bool("dirty") ?: return@let null
-        val repoCount = it.intValue("repoCount")?.takeIf { count -> count >= 0 } ?: return@let null
-        WorkspaceGitSummary(it.text("branch"), dirty, repoCount, it.text("error"))
-    }
+    val git =
+        workspace.obj("git")?.let {
+            val dirty = it.bool("dirty") ?: return@let null
+            val repoCount = it.intValue("repoCount")?.takeIf { count -> count >= 0 } ?: return@let null
+            WorkspaceGitSummary(it.text("branch"), dirty, repoCount, it.text("error"))
+        }
     return WorkspaceSettingsForm(name, path, systemPrompt, lines.joinToString("\n"), mcp, git)
 }
 
@@ -245,17 +378,28 @@ fun readAgentModelCatalog(payload: JsonObject): AgentModelCatalog? {
                             items.add(AgentModelItem(model, emptyList()))
                         }
                     }
+
                     is JsonObject -> {
                         val model = element.text("model")?.trim().orEmpty()
                         if (model.isEmpty() || model.length > 200 || !seen.add(model)) continue
-                        val efforts = element.array("thinkingEfforts")
-                            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.lowercase() }
-                            ?.filter { it.isNotEmpty() && it.length <= 32 }
-                            ?.distinct()
-                            .orEmpty()
+                        val efforts =
+                            element
+                                .array("thinkingEfforts")
+                                ?.mapNotNull {
+                                    (it as? JsonPrimitive)
+                                        ?.takeIf { p -> p.isString }
+                                        ?.content
+                                        ?.trim()
+                                        ?.lowercase()
+                                }?.filter { it.isNotEmpty() && it.length <= 32 }
+                                ?.distinct()
+                                .orEmpty()
                         items.add(AgentModelItem(model, efforts))
                     }
-                    else -> continue
+
+                    else -> {
+                        continue
+                    }
                 }
             }
             modelsByKind[kind] = items
@@ -265,9 +409,16 @@ fun readAgentModelCatalog(payload: JsonObject): AgentModelCatalog? {
     settings.obj("thinkingEfforts")?.let { rawEfforts ->
         for (kind in AGENT_KINDS) {
             val arr = rawEfforts.array(kind) ?: continue
-            val list = arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.lowercase() }
-                .filter { it.isNotEmpty() && it.length <= 32 }
-                .distinct()
+            val list =
+                arr
+                    .mapNotNull {
+                        (it as? JsonPrimitive)
+                            ?.takeIf { p -> p.isString }
+                            ?.content
+                            ?.trim()
+                            ?.lowercase()
+                    }.filter { it.isNotEmpty() && it.length <= 32 }
+                    .distinct()
             effortsByKind[kind] = list
         }
     }
@@ -275,9 +426,11 @@ fun readAgentModelCatalog(payload: JsonObject): AgentModelCatalog? {
     settings.obj("modelHistory")?.let { rawHistory ->
         for (kind in AGENT_KINDS) {
             val arr = rawHistory.array(kind) ?: continue
-            val list = arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim() }
-                .filter { it.isNotEmpty() && it.length <= 200 }
-                .distinct()
+            val list =
+                arr
+                    .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim() }
+                    .filter { it.isNotEmpty() && it.length <= 200 }
+                    .distinct()
             historyByKind[kind] = list
         }
     }
@@ -289,7 +442,10 @@ fun readAgentModelCatalog(payload: JsonObject): AgentModelCatalog? {
 }
 
 /** Recent models first (from modelHistory), followed by all synced agentModels for [agent]. */
-fun modelOptionsForAgent(catalog: AgentModelCatalog?, agent: String): List<AgentModelItem> {
+fun modelOptionsForAgent(
+    catalog: AgentModelCatalog?,
+    agent: String,
+): List<AgentModelItem> {
     val key = agent.trim()
     val known = catalog?.agentModels?.get(key).orEmpty()
     val byName = known.associateBy { it.model }
@@ -308,14 +464,19 @@ fun modelOptionsForAgent(catalog: AgentModelCatalog?, agent: String): List<Agent
 }
 
 /** Supported thinking efforts for [agent] and optional [selectedModel], matching web board logic. */
-fun supportedThinkingEfforts(catalog: AgentModelCatalog?, agent: String, selectedModel: String = ""): List<String> {
+fun supportedThinkingEfforts(
+    catalog: AgentModelCatalog?,
+    agent: String,
+    selectedModel: String = "",
+): List<String> {
     val key = agent.trim()
     if (key == "grok") return emptyList()
     val list = catalog?.agentModels?.get(key).orEmpty()
     val trimmedModel = selectedModel.trim()
     if (trimmedModel.isNotEmpty()) {
-        val matched = list.find { it.model == trimmedModel }
-            ?: list.find { it.model.equals(trimmedModel, ignoreCase = true) }
+        val matched =
+            list.find { it.model == trimmedModel }
+                ?: list.find { it.model.equals(trimmedModel, ignoreCase = true) }
         if (matched != null && matched.thinkingEfforts.isNotEmpty()) {
             return matched.thinkingEfforts
         }
@@ -338,7 +499,10 @@ fun supportedThinkingEfforts(catalog: AgentModelCatalog?, agent: String, selecte
     return DEFAULT_THINKING_EFFORTS_BY_KIND[key] ?: DEFAULT_THINKING_EFFORTS_BY_KIND.getValue("claude")
 }
 
-fun pickDefaultThinkingEffort(efforts: List<String>, preferred: String = ""): String {
+fun pickDefaultThinkingEffort(
+    efforts: List<String>,
+    preferred: String = "",
+): String {
     if (efforts.isEmpty()) return ""
     val cleanPreferred = preferred.trim()
     if (cleanPreferred.isNotEmpty() && cleanPreferred in efforts) return cleanPreferred
@@ -348,12 +512,19 @@ fun pickDefaultThinkingEffort(efforts: List<String>, preferred: String = ""): St
 }
 
 /** True only when this command's executed body is a complete settings document. */
-fun settingsDocumentOk(command: String, payload: JsonObject): Boolean = when (command) {
-    "cmd.workspace.get", "cmd.workspace.update" -> readWorkspaceSettingsForm(payload) != null
-    "cmd.settings.get", "cmd.settings.put" -> readQuickPrompts(payload) != null
-    else -> false
-}
+fun settingsDocumentOk(
+    command: String,
+    payload: JsonObject,
+): Boolean =
+    when (command) {
+        "cmd.workspace.get", "cmd.workspace.update" -> readWorkspaceSettingsForm(payload) != null
+        "cmd.settings.get", "cmd.settings.put" -> readQuickPrompts(payload) != null
+        else -> false
+    }
 
-private fun settingsFrame(id: String, ts: Long, type: String, payload: JsonObject): Envelope {
-    return Envelope(v = 1, id = id, type = type, ts = ts, payload = payload)
-}
+private fun settingsFrame(
+    id: String,
+    ts: Long,
+    type: String,
+    payload: JsonObject,
+): Envelope = Envelope(v = 1, id = id, type = type, ts = ts, payload = payload)

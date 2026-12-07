@@ -29,6 +29,9 @@ state.agentModels.codex = [
 let failNext = false;
 let lastBody;
 let settingsPatch;
+let modelRefreshRequests = 0;
+let finishModelRefresh;
+const modelRefreshReady = new Promise(resolve => { finishModelRefresh = resolve; });
 const streams = new Set();
 const grokRequests = [];
 const mockLink = "https://cursor.com/loginDeepControl?code=mock-only";
@@ -61,6 +64,14 @@ const server = createMockServer(state, async (req, res, url) => {
     })}\n\n`);
     streams.add(res);
     req.on("close", () => streams.delete(res));
+    return true;
+  }
+  if (url.pathname === "/api/agent-models/refresh" && req.method === "POST") {
+    modelRefreshRequests += 1;
+    assert.deepEqual(await readBody(req), {});
+    await modelRefreshReady;
+    state.agentModels.agy = [{ model: "gemini-refreshed", thinkingEfforts: [] }];
+    json(res, 200, { updated: ["agy"], failed: ["claude"], models: state.agentModels });
     return true;
   }
   if (url.pathname === "/api/settings" && req.method === "PUT") {
@@ -202,6 +213,25 @@ try {
   await page.goto(`${base}/settings`, nav);
   await page.waitForFunction(() => document.querySelector("#settings-status")?.textContent.includes("已加载"));
   assert.equal(await page.$eval("#grok-bot-setting", (el) => el.hidden), true);
+
+  await page.click('[data-agent-kind="agy"]');
+  const agyModelInput = 'input[data-default-model="agy"]';
+  await page.type(agyModelInput, "unsaved-model");
+  await page.click("#btn-refresh-models");
+  try {
+    assert.equal(await page.$eval("#btn-refresh-models", el => el.disabled), true);
+    assert.match(await page.$eval("#refresh-models-status", el => el.textContent), /正在更新/);
+  } finally {
+    finishModelRefresh();
+  }
+  await page.waitForFunction(() => document.querySelector("#refresh-models-status").textContent.includes("更新失败：Claude"));
+  assert.match(await page.$eval("#refresh-models-status", el => el.textContent), /已更新：Antigravity CLI \(agy\)/);
+  assert.equal(modelRefreshRequests, 1);
+  assert.equal(settingsPatch, undefined, "model refresh does not save the form");
+  assert.equal(await page.$eval(agyModelInput, el => el.value), "unsaved-model");
+  await page.click(agyModelInput);
+  await page.waitForSelector('[data-default-model-dropdown="agy"] [data-model-value="gemini-refreshed"]', { visible: true });
+
   state.settings.grokBot = { enabled: false, slug: "" };
   await page.reload(nav);
   await page.waitForSelector("#grok-bot-enabled", { visible: true });

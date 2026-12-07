@@ -8,16 +8,20 @@ plugins {
 // Local assembleDebug and CI must share this cert so sideload updates install
 // in place. Never fall back to ~/.android/debug.keystore: that file is a new
 // certificate on every GitHub-hosted runner and on each developer machine.
-val debugKeystoreFile = rootProject.file(
-    (findProperty("DEBUG_STORE_FILE") as String?)
-        ?: error("Set DEBUG_STORE_FILE in android/gradle.properties")
-)
-val debugStorePassword = (findProperty("DEBUG_STORE_PASSWORD") as String?)
-    ?: error("Set DEBUG_STORE_PASSWORD in android/gradle.properties")
-val debugKeyAlias = (findProperty("DEBUG_KEY_ALIAS") as String?)
-    ?: error("Set DEBUG_KEY_ALIAS in android/gradle.properties")
-val debugKeyPassword = (findProperty("DEBUG_KEY_PASSWORD") as String?)
-    ?: error("Set DEBUG_KEY_PASSWORD in android/gradle.properties")
+val debugKeystoreFile =
+    rootProject.file(
+        (findProperty("DEBUG_STORE_FILE") as String?)
+            ?: error("Set DEBUG_STORE_FILE in android/gradle.properties"),
+    )
+val debugStorePassword =
+    (findProperty("DEBUG_STORE_PASSWORD") as String?)
+        ?: error("Set DEBUG_STORE_PASSWORD in android/gradle.properties")
+val debugKeyAlias =
+    (findProperty("DEBUG_KEY_ALIAS") as String?)
+        ?: error("Set DEBUG_KEY_ALIAS in android/gradle.properties")
+val debugKeyPassword =
+    (findProperty("DEBUG_KEY_PASSWORD") as String?)
+        ?: error("Set DEBUG_KEY_PASSWORD in android/gradle.properties")
 check(debugKeystoreFile.isFile) {
     "Debug keystore missing at $debugKeystoreFile. " +
         "Commit android/keystore/debug.keystore and do not use ~/.android/debug.keystore."
@@ -25,12 +29,13 @@ check(debugKeystoreFile.isFile) {
 
 // Release credentials come from the local environment or GitHub Secrets, never Git.
 val releaseStorePath = providers.environmentVariable("ANDROID_RELEASE_STORE_FILE").orNull
-val releaseSigningValues = listOf(
-    releaseStorePath,
-    providers.environmentVariable("ANDROID_RELEASE_STORE_PASSWORD").orNull,
-    providers.environmentVariable("ANDROID_RELEASE_KEY_ALIAS").orNull,
-    providers.environmentVariable("ANDROID_RELEASE_KEY_PASSWORD").orNull,
-)
+val releaseSigningValues =
+    listOf(
+        releaseStorePath,
+        providers.environmentVariable("ANDROID_RELEASE_STORE_PASSWORD").orNull,
+        providers.environmentVariable("ANDROID_RELEASE_KEY_ALIAS").orNull,
+        providers.environmentVariable("ANDROID_RELEASE_KEY_PASSWORD").orNull,
+    )
 val hasReleaseSigning = releaseSigningValues.all { !it.isNullOrBlank() }
 check(releaseSigningValues.all { it.isNullOrBlank() } || hasReleaseSigning) {
     "Incomplete ANDROID_RELEASE_* signing configuration"

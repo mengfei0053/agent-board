@@ -40,7 +40,7 @@ const {
 } = await import("../../src/store.js");
 const { clearHandlesForTests, setNextTaskIdForTests } = await import("../../src/manager.js");
 const { runners } = await import("../../src/runners/index.js");
-const { syncAgentModelsOnStartup, upsertAgentModelsForKind } = await import("../../src/agentModels.js");
+const { syncAgentModels, upsertAgentModelsForKind } = await import("../../src/agentModels.js");
 
 await initStore();
 installFakeRunners(runners as Record<string, (typeof runners)[keyof typeof runners]>);
@@ -178,8 +178,8 @@ describe("integration I1–I12", () => {
     assert.ok(merged.history.pi.includes("parallel-b"));
   });
 
-  it("syncAgentModelsOnStartup replaces available models and thinking efforts and skips failed agents", async () => {
-    const firstSync = await syncAgentModelsOnStartup(async (kind) => {
+  it("syncAgentModels replaces available models and thinking efforts and skips failed agents", async () => {
+    const firstSync = await syncAgentModels(async (kind) => {
       if (kind === "pi") {
         return [
           { model: "wb/cn:deepseek-v4.1-flash", thinkingEfforts: ["low", "medium", "high"] },
@@ -213,7 +213,7 @@ describe("integration I1–I12", () => {
     assert.deepEqual(initialResp.models.agy, [{ model: "gemini-test", thinkingEfforts: [] }]);
 
     // Second sync: pi updates efforts, adds a model, and removes a stale one; failed agents keep old rows.
-    const secondSync = await syncAgentModelsOnStartup(async (kind) => {
+    const secondSync = await syncAgentModels(async (kind) => {
       if (kind === "pi") {
         return [
           { model: "wb/cn:deepseek-v4.1-flash", thinkingEfforts: ["low", "medium", "high", "max"] },
@@ -267,12 +267,57 @@ describe("integration I1–I12", () => {
     });
   });
 
+  it("refreshes models on demand with saved CLI and proxy settings and keeps failed agents' models", async () => {
+    const dir = freshWorkspacePath();
+    const agy = join(dir, "agy");
+    const missing = join(dir, "missing");
+    const probeLog = join(dir, "probes");
+    const jsonHeaders = { "content-type": "application/json" };
+    const endpoint = "/api/agent-models/refresh";
+    const refresh = (body = "{}") => app.request(endpoint, { method: "POST", headers: jsonHeaders, body });
+    try {
+      writeFileSync(agy, `#!/bin/sh
+[ "$1" = models ] && [ "$HTTPS_PROXY" = http://127.0.0.1:7900 ] || exit 1
+printf 'agy\\n' >> "$(dirname "$0")/probes"
+sleep 0.2
+printf 'gemini-refreshed\\tGemini Refreshed\\n'
+`, { mode: 0o755 });
+      const settings = await app.request("/api/settings", {
+        method: "PUT", headers: jsonHeaders,
+        body: JSON.stringify({
+          cliPaths: { pi: missing, claude: missing, agent: missing, devin: missing, codex: missing, kimi: missing, agy },
+          proxyEnv: { agy: { HTTPS_PROXY: "http://127.0.0.1:7900" } },
+        }),
+      });
+      assert.equal(settings.status, 200);
+      await upsertAgentModelsForKind("agy", [{ model: "gemini-old", thinkingEfforts: [] }]);
+      await upsertAgentModelsForKind("claude", [{ model: "sonnet", thinkingEfforts: ["high"] }]);
+      assert.equal((await app.request(endpoint, { method: "POST", body: "{}" })).status, 415);
+      assert.equal((await refresh('{"kind":"agy"}')).status, 400);
+      assert.equal(existsSync(probeLog), false);
+
+      const responses = await Promise.all([refresh(), refresh()]);
+      assert.ok(responses.every((res) => res.status === 200));
+      const [first, second] = await Promise.all(responses.map(jsonOf));
+      assert.deepEqual(first, second);
+      assert.equal(readFileSync(probeLog, "utf8"), "agy\n", "concurrent refreshes share one probe");
+      assert.deepEqual(first.updated, ["agy"]);
+      assert.deepEqual([...first.failed].sort(), ["claude", "codex", "cursor", "devin", "kimi", "pi"]);
+      assert.deepEqual(first.models.agy, [{ model: "gemini-refreshed", thinkingEfforts: [] }]);
+      assert.deepEqual(first.models.claude, [{ model: "sonnet", thinkingEfforts: ["high"] }]);
+      const stored = await jsonOf(await app.request("/api/agent-models"));
+      assert.deepEqual(stored.models, first.models);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("model sync preserves stored rows when the incoming list is empty or normalizes to empty", async () => {
     await upsertAgentModelsForKind("pi", [{ model: "existing", thinkingEfforts: ["high"] }]);
     const before = await getPool().query("SELECT * FROM agent_models ORDER BY kind, model");
     assert.equal(await upsertAgentModelsForKind("pi", []), 0);
     assert.equal(await upsertAgentModelsForKind("pi", [{ model: "  ", thinkingEfforts: [] }]), 0);
-    const sync = await syncAgentModelsOnStartup(async () => [{ model: "  ", thinkingEfforts: [] }]);
+    const sync = await syncAgentModels(async () => [{ model: "  ", thinkingEfforts: [] }]);
     assert.deepEqual(sync.updated, []);
     assert.deepEqual([...sync.failed].sort(), ["agy", "claude", "codex", "cursor", "devin", "kimi", "pi"]);
     assert.deepEqual((await getPool().query("SELECT * FROM agent_models ORDER BY kind, model")).rows, before.rows);
@@ -291,7 +336,7 @@ describe("integration I1–I12", () => {
       await getPool().query("ALTER TABLE agent_models ADD CONSTRAINT reject_model_sync_test CHECK (model <> 'rejected')");
     }
     try {
-      const sync = await syncAgentModelsOnStartup(async (kind) => kind === "pi" ? [
+      const sync = await syncAgentModels(async (kind) => kind === "pi" ? [
         { model: "existing", thinkingEfforts: ["high"] },
         { model: "rejected", thinkingEfforts: [] },
       ] : []);

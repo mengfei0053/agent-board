@@ -29,7 +29,7 @@ import { loadQuickPrompts } from "./quickPrompts.js";
 import { loadGrokBot } from "./grokBot.js";
 import { loadCodexSandbox } from "./codexSandbox.js";
 import { loadAgentDefaults } from "./agentDefaults.js";
-import { syncAgentModelsOnStartup } from "./agentModels.js";
+import { syncAgentModels } from "./agentModels.js";
 import { boardMetaLineSqlPattern } from "./extractOutput.js";
 import { collectUploadRefs, gcOrphanUploads } from "./uploads.js";
 import { finalizeRunningSideJobs } from "./sideJobs.js";
@@ -1039,7 +1039,7 @@ export async function initStore(): Promise<void> {
   await loadGrokBot();
   await loadAgentDefaults();
   if (process.env.AGENT_BOARD_SKIP_MODEL_SYNC !== "1") {
-    await syncAgentModelsOnStartup();
+    await syncAgentModels();
   }
   // Patch in-memory tasks missing workspaceId
   for (const [id, t] of tasks) {

@@ -1852,7 +1852,7 @@ function openCreate(mode = "draft") {
     createSubmit.textContent = "保存草稿";
   }
   applyCreateAgentDefaults();
-  void loadAgentModels();
+  void loadAgentModels(true);
   createModal.classList.remove("hidden");
   if (createUseWorktree) createUseWorktree.checked = false;
   void refreshCreateWorktreeEligibility();
@@ -2046,6 +2046,7 @@ async function openDetail(id) {
   applyQuickPromptsToUi();
   detailModal.classList.remove("hidden");
   if (cached) paintDetail(cached);
+  void loadAgentModels(true);
   const res = await fetch(`/api/tasks/${id}`);
   if (!res.ok) return;
   const data = await res.json();

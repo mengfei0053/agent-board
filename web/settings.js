@@ -6,6 +6,8 @@ const panelsEl = document.getElementById("agent-panels");
 const form = document.getElementById("settings-form");
 const statusEl = document.getElementById("settings-status");
 const btnClear = document.getElementById("btn-clear-settings");
+const btnRefreshModels = document.getElementById("btn-refresh-models");
+const refreshModelsStatus = document.getElementById("refresh-models-status");
 const quickListEl = document.getElementById("quick-prompts-list");
 const btnAddQuick = document.getElementById("btn-add-quick-prompt");
 const pairToken = document.getElementById("pair-admin-token");
@@ -708,8 +710,15 @@ function applyAgentDefaultsFromData(data) {
       model: typeof rawDef.model === "string" ? rawDef.model.trim() : "",
       thinkingEffort: typeof rawDef.thinkingEffort === "string" ? rawDef.thinkingEffort.trim() : "",
     };
+  }
+}
+
+function applyModelCatalog(data) {
+  for (const kind of CLI_ORDER) {
+    const agentKind = agentKindOf(kind);
     if (Array.isArray(data.agentModels?.[agentKind])) {
       lastAgentModels[agentKind] = normalizeModelList(data.agentModels[agentKind]);
+      lastThinkingEfforts[agentKind] = [];
     }
     if (Array.isArray(data.thinkingEfforts?.[agentKind])) {
       lastThinkingEfforts[agentKind] = data.thinkingEfforts[agentKind].filter(Boolean);
@@ -742,6 +751,7 @@ function renderAll(data) {
   grokBotEnabled.checked = data.grokBot?.enabled === true;
   grokBotEnabled.defaultChecked = grokBotEnabled.checked;
   applyAgentDefaultsFromData(data);
+  applyModelCatalog(data);
   renderQuickPrompts();
   renderTabs();
   renderPanels();
@@ -818,11 +828,14 @@ function collectPayload() {
   return payload;
 }
 
-function syncEffortSelectForAgent(agentKind, modelValue) {
+function syncEffortSelectForAgent(agentKind, modelValue, preserveCurrent = false) {
   const effortSelect = panelsEl.querySelector(`select[data-default-effort="${CSS.escape(agentKind)}"]`);
   if (!effortSelect) return;
   const prevEffort = effortSelect.value || "";
   setElementHtml(effortSelect, renderEffortOptionsHtml(agentKind, modelValue, prevEffort));
+  if (preserveCurrent && prevEffort && !effortSelect.value) {
+    effortSelect.add(new Option(`${prevEffort}（当前值）`, prevEffort, false, true));
+  }
 }
 
 function filterSettingsModels(agentKind, queryText) {
@@ -1034,6 +1047,41 @@ async function load() {
   renderAll(data);
   setStatus("已加载。修改后点保存即可。", true);
 }
+
+btnRefreshModels.addEventListener("click", async () => {
+  btnRefreshModels.disabled = true;
+  refreshModelsStatus.textContent = "正在更新模型列表…";
+  refreshModelsStatus.className = "settings-status muted";
+  try {
+    const res = await fetch("/api/agent-models/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { models, updated, failed } = await res.json();
+    applyModelCatalog({ agentModels: models });
+    for (const input of panelsEl.querySelectorAll("input[data-default-model]")) {
+      const agentKind = input.dataset.defaultModel;
+      syncEffortSelectForAgent(agentKind, input.value, true);
+      const dropdown = panelsEl.querySelector(`[data-default-model-dropdown="${CSS.escape(agentKind)}"]`);
+      if (dropdown && !dropdown.classList.contains("hidden")) {
+        renderSettingsModelDropdown(agentKind, input.value === input.dataset.selectedModel ? "" : input.value);
+      }
+    }
+    const labels = (kinds) => CLI_ORDER.filter((kind) => kinds.includes(agentKindOf(kind))).map((kind) => KIND_LABELS[kind]).join("、");
+    const messages = [];
+    if (updated.length) messages.push(`已更新：${labels(updated)}。`);
+    if (failed.length) messages.push(`更新失败：${labels(failed)}。已保留原有列表；请检查 CLI 路径、登录状态和代理配置。`);
+    refreshModelsStatus.textContent = messages.join("");
+    refreshModelsStatus.className = `settings-status ${failed.length ? "bad" : "ok"}`;
+  } catch (err) {
+    refreshModelsStatus.textContent = `更新模型列表失败：${err instanceof Error ? err.message : String(err)}`;
+    refreshModelsStatus.className = "settings-status bad";
+  } finally {
+    btnRefreshModels.disabled = false;
+  }
+});
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();

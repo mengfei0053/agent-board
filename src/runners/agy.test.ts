@@ -13,16 +13,17 @@ import { agyRunner, buildAgyArgs } from "./agy.js";
 
 const proxy = "http://127.0.0.1:7900";
 
-test("agy arguments resume only the requested conversation", () => {
+test("agy task arguments skip permission prompts and resume only the requested conversation", () => {
+  const defaults = ["--output-format", "stream-json", "--dangerously-skip-permissions"];
   assert.deepEqual(buildAgyArgs({ prompt: "--model=not-a-flag", sessionId: "old" }), [
-    "--output-format", "stream-json", "--print=--model=not-a-flag",
+    ...defaults, "--print=--model=not-a-flag",
   ]);
   assert.deepEqual(buildAgyArgs({ prompt: "original", sessionId: "known", model: "gemini", thinkingEffort: "high" }, {
     continuePrompt: "  next step  ",
-  }), ["--output-format", "stream-json", "--resume", "known", "--model", "gemini", "--effort", "high", "--print=next step"]);
+  }), [...defaults, "--resume", "known", "--model", "gemini", "--effort", "high", "--print=next step"]);
   const fresh = buildAgyArgs({ prompt: "original" }, { continuePrompt: "next step" });
-  assert.equal(fresh.length, 3);
-  assert.match(fresh[2], /^--print=original[\s\S]*next step$/);
+  assert.deepEqual(fresh.slice(0, -1), defaults);
+  assert.match(fresh.at(-1) ?? "", /^--print=original[\s\S]*next step$/);
 });
 
 test("agy extracts successful final text, not reasoning or errors", () => {

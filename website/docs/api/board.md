@@ -37,6 +37,7 @@ description: 看板后端的任务、工作区、Git、设置、上传、Webhook
 | POST | `/api/hooks/tasks`、`/webhook/tasks` | 带密钥创建任务 |
 | GET | `/api/events` | SSE 实时快照与增量 |
 | GET / PUT | `/api/settings` | 全局设置读取 / 更新 |
+| POST | `/api/agent-models/refresh` | 用已保存的配置重新查询各 CLI 的可用模型 |
 | POST | `/api/settings/pair-code` | 为当前看板生成 Relay 配对码 |
 | GET | `/api/model-history` | 最近使用模型 |
 | POST | `/api/model-history/import` | 导入旧模型历史 |
@@ -284,6 +285,12 @@ data: {"type":"task_delete","taskIds":["task1"]}
 - `{clear:true}` 重置 CLI 路径、代理覆盖、自定义环境变量及 Codex sandbox（true），**保留快捷提示词**，该请求中的其他设置不再应用。
 
 成功 `200` 返回提交后的脱敏设置文档。此接口不修改 Relay 的环境变量配置。
+
+### POST `/api/agent-models/refresh`
+
+请求须使用 `Content-Type: application/json`，请求体为 `{}`。使用已保存的 CLI 路径、代理和进程环境配置重新查询各 CLI，无需重启。Grok Bot 不参与查询。
+
+返回 `200 {updated,failed,models}`：`updated` / `failed` 是成功 / 失败的 Agent kind 数组，`models` 与 `GET /api/agent-models` 的同名字段结构一致。查询失败或返回空列表时保留该 Agent 的旧模型。部分或全部查询失败也通过 `failed` 报告。
 
 ### POST `/api/settings/pair-code`
 

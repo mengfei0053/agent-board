@@ -61,7 +61,7 @@ import type {
 import { grokWebRoutes } from "./grokWebRoutes.js";
 import { readSettingsDocument, writeSettingsDocument } from "./settingsDocument.js";
 import { importModelHistory, readModelHistory } from "./modelHistory.js";
-import { AGENT_KINDS, readAgentModels } from "./agentModels.js";
+import { AGENT_KINDS, readAgentModels, syncAgentModels } from "./agentModels.js";
 import { ArchivedReadonlyError } from "./taskErrors.js";
 import { applyWorkspacePatch } from "./workspaceRecord.js";
 import { browseHome, listDirs } from "./fsbrowse.js";
@@ -845,12 +845,32 @@ app.on(["PUT", "DELETE"], "/api/usage/prices", async (c) => {
 });
 
 app.get("/api/agent-models", async (c) => {
+  c.header("Cache-Control", "no-store");
   const kindRaw = c.req.query("kind")?.trim();
   if (kindRaw && !AGENT_KINDS.includes(kindRaw as AgentKind)) {
     return c.json({ error: `kind must be ${AGENT_KINDS.join("|")}` }, 400);
   }
   const models = await readAgentModels(kindRaw as AgentKind | undefined);
   return c.json({ models });
+});
+
+let modelSync: ReturnType<typeof syncAgentModels> | undefined;
+app.post("/api/agent-models/refresh", async (c) => {
+  c.header("Cache-Control", "no-store");
+  // Require JSON so a cross-origin form cannot launch local CLI probes.
+  if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return c.json({ error: "Expected application/json" }, 415);
+  }
+  try {
+    if (Object.keys(await readJsonObject(c)).length) {
+      return c.json({ error: "Model refresh takes no parameters" }, 400);
+    }
+    modelSync ??= syncAgentModels().finally(() => { modelSync = undefined; });
+    const result = await modelSync;
+    return c.json({ ...result, models: await readAgentModels() });
+  } catch (err) {
+    return errorJson(c, err, 500);
+  }
 });
 
 app.get("/api/models", async (c) => {
