@@ -2110,7 +2110,7 @@ function outputSignature(task) {
   const parts = turns.map((o) => `${o.iteration}:${(o.text || "").length}:${o.at || ""}`);
   const prompts = Array.isArray(task.prompts) ? task.prompts : [];
   const promptParts = prompts.map((p) => `${p.iteration}:${(p.prompt || "").length}:${p.at || ""}`);
-  return `${task.id}|${task.status}|${task.startedAt || ""}|${task.endedAt || ""}|${task.output?.length || 0}|${parts.join(";")}|${promptParts.join(";")}|${task.error || ""}|${task.exitCode ?? ""}`;
+  return `${task.id}|${task.status}|${iterationOf(task)}|${task.startedAt || ""}|${task.endedAt || ""}|${task.output?.length || 0}|${parts.join(";")}|${promptParts.join(";")}|${task.error || ""}|${task.exitCode ?? ""}`;
 }
 
 function promptsOf(task) {
@@ -2170,11 +2170,13 @@ function paintOutput(task) {
     cur.at = o.at;
     byIter.set(o.iteration, cur);
   }
-  // Ensure the live iteration appears even before first token / if prompt missing in array.
+  // Show the current round even when it failed before recording a prompt or reply.
   const curIter = iterationOf(task);
-  if (running && !byIter.has(curIter)) {
+  const failed = task.status === "failed";
+  if ((running || failed) && !byIter.has(curIter)) {
     byIter.set(curIter, { iteration: curIter });
   }
+  const failedWithoutReply = failed && !byIter.get(curIter)?.text;
   const rounds = [...byIter.values()].sort((a, b) => a.iteration - b.iteration);
 
   if (rounds.length) {
@@ -2242,7 +2244,7 @@ function paintOutput(task) {
       }
       const replyLabel = document.createElement("div");
       replyLabel.className = "output-turn-reply-label";
-      replyLabel.textContent = "回复";
+      replyLabel.textContent = failedWithoutReply && round.iteration < curIter && round.text ? "历史回复" : "回复";
       const reply = document.createElement("div");
       reply.className = "output-turn-body";
       if (String(round.text || "").trim()) {
@@ -2251,7 +2253,8 @@ function paintOutput(task) {
     reply.append(...parsed.body.childNodes);
       } else {
         reply.classList.add("output-turn-pending", "muted");
-        reply.textContent = running && round.iteration === curIter ? "回复生成中…" : "本轮暂无回复";
+        reply.textContent = roundRunning ? "回复生成中…" :
+          failedWithoutReply && round.iteration === curIter ? "本轮执行失败，未生成回复" : "本轮暂无回复";
       }
       article.append(header, promptBox, replyLabel, reply);
       detailOutput.appendChild(article);
@@ -2264,7 +2267,7 @@ function paintOutput(task) {
     }
     outputHint.textContent = running
       ? `共 ${rounds.length} 轮 · 当前第 ${curIter} 轮更新中`
-      : `共 ${rounds.length} 轮`;
+      : `共 ${rounds.length} 轮${failedWithoutReply ? ` · 第 ${curIter} 轮失败，未生成回复` : ""}`;
   } else if (running) {
     detailOutput.classList.add("empty-output");
     detailOutput.textContent = "任务进行中，等待本轮回复…";
@@ -2272,10 +2275,6 @@ function paintOutput(task) {
   } else if (task.status === "draft") {
     detailOutput.classList.add("empty-output");
     detailOutput.textContent = "草稿尚未执行。拖到 Todo 或点击「开始任务」。";
-    outputHint.textContent = "";
-  } else if (task.status === "failed") {
-    detailOutput.classList.add("empty-output");
-    detailOutput.textContent = "没有可用的回复，请查看上方错误与原始日志。";
     outputHint.textContent = "";
   } else {
     detailOutput.classList.add("empty-output");

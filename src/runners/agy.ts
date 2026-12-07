@@ -26,13 +26,37 @@ function parseEvent(line: string): Record<string, unknown> | undefined {
   try { return fields(JSON.parse(line)); } catch { return undefined; }
 }
 
+// Match the CLI's terminal diagnostic, not individual tool permission errors.
+const headlessPermissionDenial = /^(?:jetski|agy): no output produced\s*[—–-]\s*a tool required the "([\w.-]+)" permission that headless mode cannot prompt for, so it was auto-denied\./i;
+
 export const agyRunner: Runner = {
   start(task, hooks, opts) {
     if (opts?.continuePrompt?.trim() && !task.sessionId) {
       hooks.onLog(JSON.stringify({ type: "continue_new_session", kind: "agy" }));
     }
     const parseUsage = createUsageParser("agy");
-    return spawnLogged(resolveCliCommand("agy"), buildAgyArgs(task, opts), task.cwd, hooks, {
+    let deniedPermission: string | undefined;
+    let hasResponse = false;
+    return spawnLogged(resolveCliCommand("agy"), buildAgyArgs(task, opts), task.cwd, {
+      ...hooks,
+      onLog: (line, source) => {
+        if (source === "stderr") {
+          deniedPermission ??= headlessPermissionDenial.exec(line.trim())?.[1];
+        }
+        hooks.onLog(line, source);
+      },
+      onStatus: (patch) => {
+        // agy can report SUCCESS with an empty response and exit 0 after an auto-denial.
+        if (patch.status === "succeeded" && deniedPermission && !hasResponse) {
+          patch = {
+            ...patch,
+            status: "failed",
+            error: `agy produced no output: headless mode automatically denied ${deniedPermission} permission because it cannot prompt for approval.`,
+          };
+        }
+        hooks.onStatus(patch);
+      },
+    }, {
       cliKind: "agy",
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => task.status,
@@ -48,6 +72,10 @@ export const agyRunner: Runner = {
         if (ev.event === "result") {
           const usage = parseUsage(ev);
           if (usage) h.onUsage?.(usage);
+          const result = fields(ev.result);
+          if (result?.status === "SUCCESS" && typeof result.response === "string" && result.response.trim()) {
+            hasResponse = true;
+          }
         }
         const id = ev.event === "init" && typeof ev.conversation_id === "string"
           ? ev.conversation_id.trim() : "";

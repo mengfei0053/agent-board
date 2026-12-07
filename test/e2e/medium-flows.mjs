@@ -250,6 +250,36 @@ async function main() {
       document.getElementById("detail-modal")?.classList.contains("hidden"),
     );
 
+    // A failed continuation must not present the previous answer as the current reply.
+    const failedRoundError = "agy produced no output: headless mode automatically denied read_file permission.";
+    state.tasks.set("task_failed_round", {
+      ...makeTask({
+        id: "task_failed_round",
+        workspaceId: "ws_default",
+        kind: "agy",
+        status: "failed",
+        iteration: 2,
+        prompt: "核对 D04",
+        outputs: [{ iteration: 1, text: "第一轮核对结果", at: "2026-01-01T01:00:00.000Z" }],
+      }),
+      output: "第一轮核对结果",
+      error: failedRoundError,
+      exitCode: 0,
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector('.card[data-id="task_failed_round"]');
+    await page.click('.card[data-id="task_failed_round"]');
+    const firstRound = '#detail-output [data-iteration="1"]';
+    const failedRound = '#detail-output [data-iteration="2"]';
+    await page.waitForSelector(failedRound);
+    assert.equal(await page.$eval(`${firstRound} .output-turn-reply-label`, (el) => el.textContent), "历史回复");
+    assert.equal((await page.$eval(`${firstRound} .output-turn-body`, (el) => el.textContent)).trim(), "第一轮核对结果");
+    assert.equal(await page.$eval(`${failedRound} .output-turn-body`, (el) => el.textContent), "本轮执行失败，未生成回复");
+    assert.equal(await page.$eval("#output-hint", (el) => el.textContent), "共 2 轮 · 第 2 轮失败，未生成回复");
+    await page.waitForSelector("#detail-error:not([hidden])");
+    assert.equal(await page.$eval("#detail-error", (el) => el.textContent), failedRoundError);
+    await page.click("#detail-close");
+
     // Total duration advances even when the agent has no new SSE events.
     await page.click('.card[data-id="task_live_duration"]');
     await page.waitForSelector("#detail-modal:not(.hidden)");

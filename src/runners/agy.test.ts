@@ -32,6 +32,51 @@ test("agy extracts successful final text, not reasoning or errors", () => {
   assert.equal(text({ event: "step_update", step_update: { text_delta: "reasoning" } }), undefined);
 });
 
+test("agy distinguishes headless permission failure from successful or empty responses", { timeout: 10_000 }, async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "board-agy-denial-"));
+  const bin = join(cwd, "agy-fixture");
+  t.after(() => {
+    rmSync(cwd, { recursive: true, force: true });
+    setSettingsMetaUpsertForTests(null);
+    _resetCliPathOverridesForTests();
+  });
+  writeFileSync(bin, `#!${process.execPath}
+const mode = process.argv.find(a => a.startsWith("--print=")).slice(8);
+const response = mode === "recovered" ? "Done" : "";
+console.log(JSON.stringify({event: "result", result: {status: "SUCCESS", response, denied_actions: [{action: "read_file"}]}}));
+const diagnostic = 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.';
+if (mode === "denied" || mode === "recovered") process.stderr.write(diagnostic);
+if (mode === "stdout-only") console.log(diagnostic);
+`);
+  chmodSync(bin, 0o700);
+  setSettingsMetaUpsertForTests(async () => {});
+  await writeSettingsDocument({ cliPaths: { agy: bin } }, { allowClear: false });
+
+  for (const mode of ["denied", "recovered", "empty", "stdout-only"]) {
+    const task: Task = {
+      id: "t", title: "test", kind: "agy", workspaceId: "ws", cwd, prompt: "first",
+      sessionId: "conv-test", iteration: 2, status: "queued", createdAt: "", updatedAt: "",
+    };
+    const statuses: string[] = [];
+    const handle = agyRunner.start(task, {
+      onStatus: (patch) => {
+        if (patch.status) statuses.push(patch.status);
+        Object.assign(task, patch);
+      },
+      onLog: () => {},
+    }, { continuePrompt: mode });
+    await handle.settled;
+    assert.equal(task.exitCode, 0, mode);
+    assert.equal(task.status, mode === "denied" ? "failed" : "succeeded", mode);
+    if (mode === "denied") {
+      assert.match(task.error ?? "", /headless mode automatically denied read_file permission/);
+      assert.ok(!statuses.includes("succeeded"), "a failed round must not emit a success update");
+    } else {
+      assert.equal(task.error, undefined, mode);
+    }
+  }
+});
+
 test("agy models parses tab-separated CLI IDs, not banners or display names", () => {
   assert.deepEqual(parseAgyModelsOutput("Fetching available models...\r\nmodel-high\tModel (High)\r\nmodel-high\tDuplicate\nprovider/my-model\tModel\n"), [
     { model: "model-high", thinkingEfforts: [] }, { model: "provider/my-model", thinkingEfforts: [] },
