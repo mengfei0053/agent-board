@@ -123,7 +123,7 @@ function detail(r) {
   body.replaceChildren(dl, el("p", perfHelp.successRate), el("p", perfHelp.speed));
   if (r.status === "failed") {
     const error = el("div", undefined, "u-detail-error");
-    const heading = r.source === "claude.result" || r.source === "codex.turn" ? "轮次失败" : "请求失败";
+    const heading = kind(r) === "轮次" ? "轮次失败" : "请求失败";
     error.append(
       el("strong", heading),
       el("div", `错误信息：${r.errorMessage || "这条记录未采集到具体错误信息。"}`),

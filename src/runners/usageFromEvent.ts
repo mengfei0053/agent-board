@@ -54,6 +54,39 @@ function claudeResult(ev: Fields): RunnerUsage | undefined {
   };
 }
 
+const agyStatuses = new Map<unknown, NonNullable<RunnerUsage["status"]>>([
+  ["SUCCESS", "success"], ["ERROR", "failed"], ["CANCELED", "aborted"], ["INTERRUPTED", "aborted"],
+]);
+
+function agyResult(ev: Fields): RunnerUsage | undefined {
+  if (ev.event !== "result") return;
+  const result = fields(ev.result);
+  if (!result) return;
+  const status = agyStatuses.get(result.status);
+  if (!status) return;
+  const u = fields(result.usage) ?? {};
+  const parts = [count(u.input_tokens), count(u.output_tokens), count(u.cache_read_tokens)] as const;
+  // The CLI can emit an all-zero summary without observing any model usage.
+  const [input, output, cacheRead] = parts.some((n) => n !== null && n > 0) ? parts : [null, null, null];
+  const seconds = result.duration_seconds;
+  const durationMs = typeof seconds === "number" && seconds >= 0 ? count(Math.round(seconds * 1000)) : null;
+  return {
+    key: "agy:result",
+    source: "agy.result",
+    status,
+    errorMessage: status === "failed" ? text(result.error) : undefined,
+    durationMs: durationMs ?? undefined,
+    input,
+    output,
+    cacheRead,
+    cacheWrite: null,
+    // CLI total excludes cache reads; its output already includes thinking.
+    total: sum(input, output, cacheRead),
+    costUsd: null,
+    requests: null,
+  };
+}
+
 function codexTurnError(ev: Fields): string | undefined {
   return text(ev.error) ?? text(fields(ev.error)?.message) ?? text(ev.message);
 }
@@ -187,8 +220,8 @@ export function piMessageUsage(msg: Fields, key: string): RunnerUsage {
 }
 
 /** One parser per invocation; only final usage fields and explicit failure diagnostics. */
-export function createUsageParser(kind: "claude" | "codex" | "pi", now = Date.now) {
-  const parse = { claude: claudeResult, codex: codexTurns(now), pi: piMessages(now) }[kind];
+export function createUsageParser(kind: "claude" | "codex" | "pi" | "agy", now = Date.now) {
+  const parse = { claude: claudeResult, codex: codexTurns(now), pi: piMessages(now), agy: agyResult }[kind];
   const seen = new Set<string>();
   return (event: unknown): RunnerUsage | undefined => {
     const ev = fields(event);

@@ -12,12 +12,12 @@ export type RunnerUsage = {
   requests: number | null;
   model?: string;
   provider?: string;
-  source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn";
+  source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn" | "agy.result";
   status?: "success" | "failed" | "aborted";
   /** Explicit failure diagnostic from the same final event; sanitized before storage. */
   errorMessage?: string;
   costSource?: "provider" | "pi-catalog" | "claude-cli";
-  /** Whole response (Pi) or whole turn (Claude/Codex), never tool time used as TTFT. */
+  /** Whole response (Pi) or whole turn (Claude/Codex/AGY), never tool time used as TTFT. */
   durationMs?: number;
   /** Board-observed first nonempty text delta, relative to this response's start. */
   firstTokenMs?: number;

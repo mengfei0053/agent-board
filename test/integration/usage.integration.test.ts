@@ -76,6 +76,69 @@ it("collects Start and Continue separately, excludes stale callbacks and retains
   assert.equal(r.summary.requests, 2);
 });
 
+it("collects AGY Start and Continue as separate rounds without counting duplicate results or stderr", { timeout: 10_000 }, async (t) => {
+  const { initStore, flushPersist, getDefaultWorkspaceId, getTask } = await import("../../src/store.js");
+  const { createDraft, startTask, continueTask } = await import("../../src/manager.js");
+  const { runners } = await import("../../src/runners/index.js");
+  const { _resetCliPathOverridesForTests } = await import("../../src/cliPaths.js");
+  await initStore();
+  const root = await mkdtemp(join(tmpdir(), "board-agy-usage-"));
+  const cli = join(root, "agy");
+  const original = runners.agy;
+  t.after(async () => {
+    runners.agy = original;
+    _resetCliPathOverridesForTests();
+    await flushPersist();
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(cli, `#!${process.execPath}
+const usage = (n) => ({ input_tokens: n, output_tokens: 5, cache_read_tokens: 100, total_tokens: n + 5 });
+const result = (n) => ({ event: "result", result: { conversation_id: "conv-agy", status: "SUCCESS",
+  duration_seconds: 1.25, num_turns: 3, response: "OK", usage: usage(n) } });
+console.error(JSON.stringify(result(999)));
+console.log(JSON.stringify({ event: "init", conversation_id: "conv-agy" }));
+console.log(JSON.stringify({ event: "step_update", step_update: { state: "DONE", usage: usage(999) } }));
+const final = JSON.stringify(result(process.argv.includes("--resume") ? 40 : 20));
+console.log(final);
+process.stdout.write(final);
+`, { mode: 0o755 });
+  _resetCliPathOverridesForTests({ agy: cli });
+  let settled: Promise<void> | undefined;
+  runners.agy = { start(...args) {
+    const handle = original.start(...args);
+    settled = handle.settled;
+    return handle;
+  } };
+  const task = await createDraft({ kind: "agy", workspaceId: getDefaultWorkspaceId(), prompt: "test" });
+  const from = Date.now();
+  await startTask(task.id);
+  assert.ok(settled);
+  await settled;
+  assert.equal(getTask(task.id)?.sessionId, "conv-agy");
+  await continueTask(task.id, "next");
+  assert.ok(settled);
+  await settled;
+  assert.equal(getTask(task.id)?.status, "succeeded");
+
+  const r = await read(url(from, Date.now() + 100, "&agent=agy"));
+  assert.equal(r.summary.records, 2);
+  assert.equal(r.summary.legacyRecords, 0);
+  assert.equal(r.summary.tokens, 270);
+  assert.equal(r.summary.calls, null);
+  assert.equal(r.summary.requests, null);
+  assert.equal(r.summary.costUsd, null);
+  assert.deepEqual(r.logs.map((entry: { tokens: number }) => entry.tokens).sort((a: number, b: number) => a - b), [125, 145]);
+  for (const entry of r.logs) {
+    assert.equal(entry.source, "agy.result");
+    assert.equal(entry.agent, "agy");
+    assert.equal(entry.status, "success");
+    assert.equal(entry.durationMs, 1250);
+    assert.equal(entry.model, null);
+    assert.equal(entry.provider, null);
+    assert.equal(entry.cacheWrite, null);
+  }
+});
+
 it("imports linked Pi descendants once and counts failed attempts with known outcomes", async (t) => {
   const { createPiSessionScanner } = await import("../../src/piSessionUsage.js");
   const root = await mkdtemp(join(tmpdir(), "board-pi-usage-"));

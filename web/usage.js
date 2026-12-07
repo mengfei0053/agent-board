@@ -186,7 +186,7 @@ function render() {
     `${timezone} · 共 ${exact(r.records)} 条用量记录（含轮次），其中 ${exact(r.legacyRecords)} 条旧版。` +
     `调用记录含失败和中止，确认请求另计。部分指标只汇总有证据的记录。— 表示未知或无分母。显示币种 ${display.currency}（原始 USD）。`;
   const hint =
-    state.agent && !["pi", "claude", "codex"].includes(state.agent)
+    state.agent && !["pi", "claude", "codex", "agy"].includes(state.agent)
       ? "此 Agent 尚未接入用量采集。"
       : "可调整筛选，或在「数据来源与设置」查看覆盖范围。";
   notice(r.records ? "" : `此范围没有用量记录。${hint}`);

@@ -34,6 +34,7 @@ export const names = {
   devin: "Devin",
   kimi: "Kimi",
   grok: "Grok",
+  agy: "AGY",
 };
 export const statuses = { success: "成功", failed: "失败", aborted: "中止" };
 export const costs = {
@@ -48,12 +49,14 @@ export const sources = {
   "pi.session_child": "Pi · 关联子会话",
   "claude.result": "Claude Code · result（轮次）",
   "codex.turn": "Codex · turn（轮次）",
+  "agy.result": "AGY · result（轮次）",
 };
+const turnSources = new Set(["claude.result", "codex.turn", "agy.result"]);
 export function kind(r) {
   if (r.requests === 1) return "调用记录";
   const piSource = r.source === "pi.message_end" || r.source === "pi.session_child";
   if (piSource && Object.hasOwn(statuses, r.status)) return "调用记录";
-  return ["claude.result", "codex.turn"].includes(r.source) ? "轮次" : "未确认调用";
+  return turnSources.has(r.source) ? "轮次" : "未确认调用";
 }
 export const exact = (n) => (n == null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 8 }));
 export function tokens(n) {

@@ -23,6 +23,7 @@
 | Pi `pi.session_child` | 导入能沿父会话链关联到 Board Pi 任务的子会话 assistant 记录，使用与主会话相同的用量和结果口径 | 仅导入子会话创建后产生的消息。实时首字没有观测样本 |
 | Claude Code `result` | 整轮 Tokens、缓存、`total_cost_usd`、整轮 `duration_ms` 和显式结束状态；`modelUsage` 唯一模型才能归属（无列表时可用显式 `model`） | 不把 `num_turns`、任务成功或 CLI 耗时当作请求数、请求成功或 API 首字；多模型轮次不拆账 |
 | Codex `turn.completed/failed` | 轮次完成/失败；从本轮 started→结束可计轮次耗时。输入包含缓存读，新增输入需先扣除缓存读；从显式 `model` / `model_provider` 读取维度（未提供则未知） | 不从整个会话累计量、任务默认模型或进程退出码反推单个调用；不声称有独立缓存写入计数 |
+| AGY (Antigravity CLI) `result` | Board Start / Continue 结束后的轮次状态、耗时和 Tokens。新增输入、含思考的输出及缓存读取齐全时，三项相加作为已知总量 | 不重复记 `step_update`，也不把 CLI 自带的、不含缓存读取的 `total_tokens` 当作总量。缓存写入、实际模型、供应商、费用和请求数未上报时保持未知。不回填旧会话；`agy usage` 的账号配额不属于这里的统计 |
 | Cursor、Devin、Kimi、托管 Grok | 快捷键可查看覆盖状态；当前适配器没有已接入并验证口径的最终用量源 | 没记录不代表没运行或免费。不为凑表格去扫描其他 CLI 的会话库，也不把 Grok 的部署投递当模型调用 |
 | 升级前记录 | 保留已有的时间、Agent、模型、Tokens、确认请求和金额 | 旧记录有标记。供应商、状态、定价来源、首字、耗时等字段缺失时保持 `null`。旧记录只在已有证据时计入相应指标 |
 

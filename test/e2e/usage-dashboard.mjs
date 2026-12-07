@@ -308,6 +308,24 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.ok(await page.$eval(".u-data .u-table-scroll", (n) => n.scrollWidth > n.clientWidth));
   await shot("06-mobile-dark");
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+  await page.click("#agents [data-agent=agy]");
+  await done(0);
+  assert.match(await txt("#notice"), /此范围没有用量记录/);
+  assert.doesNotMatch(await txt("#notice"), /尚未接入/);
+  recordUsage("fixture-agy", "agy", {
+    key: "agy:result", source: "agy.result", status: "failed", errorMessage: "Upstream timed out",
+    input: 60, output: 24, cacheRead: 100, cacheWrite: null, total: 184, costUsd: null, requests: null,
+  });
+  await page.click("#sync");
+  await done(1);
+  assert.match(await txt("#card-tokens"), /184/);
+  assert.match(await txt("#card-calls"), /—/);
+  await page.click("#tab-logs");
+  await page.click("#table tbody tr:first-child .u-link");
+  await page.waitForSelector("#detail[open]");
+  assert.match(await txt("#detail-body"), /AGY · result（轮次）/);
+  assert.match(await txt(".u-detail-error"), /轮次失败\s+错误信息：Upstream timed out/);
   assert.deepEqual(pageErrors, []);
   console.log(
     "PASS real Chrome · 3 tables, counts, sorting, page/detail, filters, pricing, charts, partial/empty/error/loading, light/390px dark; geometry",

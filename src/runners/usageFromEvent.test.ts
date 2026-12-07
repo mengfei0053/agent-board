@@ -67,6 +67,43 @@ describe("runner usage parsers", () => {
     }
   });
 
+  it("AGY records only the final round, including cache reads without adding thinking twice", () => {
+    const parse = createUsageParser("agy");
+    const usage = { input_tokens: 60, output_tokens: 24, thinking_tokens: 9, cache_read_tokens: 100, total_tokens: 84 };
+    const event = { event: "result", result: {
+      status: "SUCCESS", conversation_id: "same-thread", duration_seconds: 1.235, num_turns: 5,
+      response: "not part of usage", usage,
+    } };
+    assert.equal(parse({ event: "step_update", step_update: { state: "DONE", usage } }), undefined);
+    assert.equal(parse({ event: "result", result: { status: "RUNNING", usage } }), undefined);
+    assert.equal(parse({ event: "result", result: [] }), undefined);
+    assert.deepEqual(wire(parse(event)), { key: "agy:result", source: "agy.result", status: "success",
+      durationMs: 1235, input: 60, output: 24, cacheRead: 100, cacheWrite: null, total: 184,
+      requests: null, costUsd: null });
+    assert.equal(parse(event), undefined);
+    assert.equal(createUsageParser("agy")(event)?.total, 184);
+  });
+
+  it("AGY preserves failed or aborted rounds without guessing missing token fields", () => {
+    const parse = (status: string, usage: object) => createUsageParser("agy")({ event: "result", result: {
+      status, usage, duration_seconds: -1, error: " Upstream timed out ", response: "not an error diagnostic",
+    } });
+    const zero = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, total_tokens: 0 };
+    const failed = parse("ERROR", zero);
+    assert.deepEqual(wire(failed), { key: "agy:result", source: "agy.result", status: "failed",
+      errorMessage: "Upstream timed out", input: null, output: null, cacheRead: null, cacheWrite: null,
+      total: null, requests: null, costUsd: null });
+    for (const status of ["CANCELED", "INTERRUPTED"]) {
+      const partial = parse(status, { input_tokens: 15, output_tokens: 0, cache_read_tokens: "0", total_tokens: 15 });
+      assert.equal(partial?.status, "aborted");
+      assert.equal(partial?.input, 15);
+      assert.equal(partial?.output, 0);
+      assert.equal(partial?.cacheRead, null);
+      assert.equal(partial?.total, null);
+      assert.equal(partial?.errorMessage, undefined);
+    }
+  });
+
   it("Pi uses only final assistant messages, not turn/agent echoes or reasoning subtotals", () => {
     const parse = createUsageParser("pi");
     for (const type of ["message_update", "turn_end", "agent_end"]) assert.equal(parse({ type, message: msg }), undefined);

@@ -4,6 +4,7 @@ import { spawnLogged } from "./common.js";
 import { fields } from "./eventFields.js";
 import { mergeContinueWithoutSession } from "./promptForRun.js";
 import type { Runner, RunnerStartOptions } from "./types.js";
+import { createUsageParser } from "./usageFromEvent.js";
 
 export function buildAgyArgs(
   task: Pick<Task, "prompt" | "sessionId" | "model" | "thinkingEffort">,
@@ -30,6 +31,7 @@ export const agyRunner: Runner = {
     if (opts?.continuePrompt?.trim() && !task.sessionId) {
       hooks.onLog(JSON.stringify({ type: "continue_new_session", kind: "agy" }));
     }
+    const parseUsage = createUsageParser("agy");
     return spawnLogged(resolveCliCommand("agy"), buildAgyArgs(task, opts), task.cwd, hooks, {
       cliKind: "agy",
       workspaceMcp: opts?.workspaceMcp,
@@ -43,6 +45,10 @@ export const agyRunner: Runner = {
       classifyLine: (line, h) => {
         const ev = parseEvent(line);
         if (!ev || typeof ev.event !== "string") return;
+        if (ev.event === "result") {
+          const usage = parseUsage(ev);
+          if (usage) h.onUsage?.(usage);
+        }
         const id = ev.event === "init" && typeof ev.conversation_id === "string"
           ? ev.conversation_id.trim() : "";
         if (id && id !== task.sessionId) {
