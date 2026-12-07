@@ -1,6 +1,6 @@
 # agent-board
 
-本机 Agent 看板：左侧**工作区** CRUD，右侧五列泳道（草稿 / Todo / 进行中 / 已完成 / 归档）；新建草稿与 Todo 自动使用当前选中工作区路径。支持 **pi / Claude Code / Cursor CLI / Devin CLI / Codex CLI / Kimi Code CLI**，实时日志（SSE）、停止 / 继续任务、深浅色主题。
+本机 Agent 看板：左侧**工作区** CRUD，右侧五列泳道（草稿 / Todo / 进行中 / 已完成 / 归档）；新建草稿与 Todo 自动使用当前选中工作区路径。支持 **pi / Claude Code / Cursor CLI / Devin CLI / Codex CLI / Kimi Code CLI / Antigravity CLI (`agy`)**，实时日志（SSE）、停止 / 继续任务、深浅色主题。
 
 另可接入已部署的 [Grok Bot（@grok/agent-sdk）](./docs/grok-bot.md)：在看板设置填写部署 slug 并启用后，Web 和 Android 才显示 Grok 任务入口。运行发生在托管部署，不读取本机工作区，也不接管其他 Agent 的会话。
 
@@ -62,7 +62,7 @@
 ## 要求
 
 - Node ≥22.13（本机开发；`pnpm install` 同时安装 Grok Bot 所需的 BDK，无需全局安装）或 Docker / Docker Compose（一键启动）
-- 本机 PATH 中可找到：`pi`、`claude`、`agent`、`devin`、`codex`、`kimi`（按你实际使用的 Agent；见下方「Docker 与 CLI」）
+- 本机 PATH 中可找到：`pi`、`claude`、`agent`、`devin`、`codex`、`kimi`、`agy`（按你实际使用的 Agent；见下方「Docker 与 CLI」）
 - 本机默认 SQLite，无需另装数据库；可选 Postgres（本机或 Compose 内置）
 - SQLite 使用 `better-sqlite3` 11.x，保持 Node 20+ 兼容；安装时需允许其原生构建。如果预编译文件不可用，需 Python 3 和 C/C++ 构建工具（Linux 为 `make`、`g++`）；Docker 构建已包含编译回退。
 
@@ -125,7 +125,7 @@ pnpm install && pnpm dev
 
 ### Docker 与 CLI（重要）
 
-看板通过 **Node `spawn` 调用本机 CLI**（`pi` / `claude` / `agent` / `devin` / `codex` / `kimi`）。`app` 镜像**不包含**这些二进制，也不带你的登录态（API key / OAuth cookie）。
+看板通过 **Node `spawn` 调用本机 CLI**（`pi` / `claude` / `agent` / `devin` / `codex` / `kimi` / `agy`）。`app` 镜像**不包含**这些二进制，也不带你的登录态（API key / OAuth cookie）。
 
 因此：
 
@@ -134,6 +134,14 @@ pnpm install && pnpm dev
 - 若坚持在容器里 spawn：需自行挂载宿主机 home（工作区路径）、把 CLI 二进制挂进 `PATH`，并挂载各 CLI 的配置/凭证目录；不同工具路径不一，且权限/网络与宿主机差异大，本仓库不默认开启。
 
 工作区目录浏览默认限制在**进程可见的 home** 下；纯容器部署若不挂载 `${HOME}`，侧栏路径选择器看不到宿主机项目。
+
+### Antigravity CLI (`agy`) 与代理
+
+先以运行看板的用户登录 `agy`。在「设置 → Antigravity CLI (agy)」中，CLI 不在看板进程的 `PATH` 时填写其绝对路径（例如 `~/.local/bin/agy` 的展开路径）。将 `HTTP_PROXY` 和 `HTTPS_PROXY` 均设为可从看板进程访问的 HTTP 代理（例如本机 Mihomo 的 `http://127.0.0.1:7900`），保存后新启动和续跑的任务、模型列表刷新都会读取该配置。看板同时设置大小写环境变量，不需要用 `agy-proxy` 启动脚本。`NO_PROXY` 匹配的地址仍会绕过代理；如果用 Docker，容器的 `127.0.0.1` 不是宿主机。
+
+在新建任务时选择 Antigravity CLI。运行时可从任务日志的 `proxyEnvKeys` 确认哪些代理变量被注入，再在代理客户端核对出站规则（`DIRECT` 不走代理节点）。这属于显式代理，并非防止所有子进程直连的网络隔离。看板暂不管理 `agy` 的 MCP / Skills；配置了工作区 MCP 的任务暂不支持用 `agy` 执行。
+
+若使用手机配对，请先升级公开中继，再升级看板和 Android 客户端，以便传输新增的 `agy` 设置字段。
 
 ## 本机启动（非 Docker）
 

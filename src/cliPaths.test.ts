@@ -47,8 +47,9 @@ describe("parseCliPathsJson / resolveCliCommand", () => {
     assert.equal(cliPaths.agent.override, "/bin/agent");
     assert.equal(cliPaths.agent.effective, "/bin/agent");
     assert.equal(cliPaths.pi.default, "pi");
-    assert.equal(CLI_COMMAND_KEYS.length, 6);
+    assert.deepEqual(Object.keys(cliPaths), [...CLI_COMMAND_KEYS]);
     assert.equal(cliPaths.kimi.default, "kimi");
+    assert.equal(cliPaths.agy.default, "agy");
   });
 });
 

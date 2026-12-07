@@ -373,6 +373,7 @@ describe("U16 runner buildArgs (no spawn)", () => {
   describe("runners index", () => {
     it("maps all agent kinds", () => {
       assert.deepEqual(Object.keys(runners).sort(), [
+        "agy",
         "claude",
         "codex",
         "cursor",

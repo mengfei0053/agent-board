@@ -19,6 +19,7 @@ describe("resumeCommand", () => {
     assert.equal(resumeCommand({ kind: "codex", sessionId: SID }), `codex exec resume ${SID}`);
     assert.equal(resumeCommand({ kind: "devin", sessionId: SID }), `devin -r ${SID}`);
     assert.equal(resumeCommand({ kind: "kimi", sessionId: SID }), `kimi --session ${SID}`);
+    assert.equal(resumeCommand({ kind: "agy", sessionId: SID }), `agy --resume ${SID}`);
   });
 
   it("uses the real resume flags, not board-only or invented ones", () => {

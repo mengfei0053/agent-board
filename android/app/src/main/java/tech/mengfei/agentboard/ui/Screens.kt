@@ -1348,8 +1348,13 @@ private fun BoardSettingsScreen(state: UiState, model: BoardViewModel, padding: 
                 }
             }
             tech.mengfei.agentboard.protocol.BOARD_AGENT_KEYS.forEach { key ->
-                val agent = form.agents.getValue(key)
-                SectionCard("Agent · " + if (key == "agent") "Cursor" else key.replaceFirstChar { it.uppercase() },
+                val agent = form.agents[key] ?: return@forEach
+                val label = when (key) {
+                    "agent" -> "Cursor"
+                    "agy" -> agentLabel(key)
+                    else -> key.replaceFirstChar { it.uppercase() }
+                }
+                SectionCard("Agent · $label",
                     stringResource(R.string.agent_settings_hint)) {
                     MakeField(agent.cliPath, { model.updateAgentSettings(key, cliPath = it) },
                         stringResource(R.string.cli_path), stringResource(R.string.cli_default, agent.defaultPath))

@@ -9,7 +9,7 @@ import { AGENT_KINDS as KINDS } from "./agentModels.js";
 type ModelHistory = Record<AgentKind, string[]>;
 
 export async function readModelHistory(): Promise<ModelHistory> {
-  const history: ModelHistory = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], grok: [] };
+  const history: ModelHistory = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [], grok: [] };
   const { rows } = await getPool().query<{ kind: AgentKind; model: string }>(`
     SELECT kind, model FROM (
       SELECT kind, model, last_used_at,

@@ -8,11 +8,12 @@
  * - cursor: binary `agent` + `--resume` — src/runners/cursor.ts (`resolveCliCommand("agent")`)
  * - codex: `codex exec resume <id>` — src/runners/codex.ts (approval/json flags stay on the board)
  * - kimi: `--session <id>` — src/runners/kimi.ts `buildKimiArgs`
+ * - agy: `--resume <id>` — src/runners/agy.ts `buildAgyArgs`
  * - devin: `-r <id>` — src/runners/devin.ts. `-c` attaches the newest session in cwd
  *   and is intentionally not used once a session id is known.
  */
 
-/** @typedef {"pi" | "claude" | "cursor" | "devin" | "codex" | "kimi"} ResumeKind */
+/** @typedef {"pi" | "claude" | "cursor" | "devin" | "codex" | "kimi" | "agy"} ResumeKind */
 
 /** Shown in the detail meta row when the task has no session id yet. */
 export const NO_SESSION_LABEL = "尚无会话";
@@ -25,6 +26,7 @@ export const RESUME_BIN = {
   devin: "devin",
   codex: "codex",
   kimi: "kimi",
+  agy: "agy",
 };
 
 /** Settings / cliPaths key for a task kind (`cursor` → `agent`). */
@@ -86,6 +88,7 @@ export function resumeCommand(input = {}) {
       break;
     case "claude":
     case "cursor":
+    case "agy":
       cmd = `${qBin} --resume ${qId}`;
       break;
     case "codex":

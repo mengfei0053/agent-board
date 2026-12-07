@@ -159,6 +159,12 @@ export function extractTextFromEventLine(line: string): string | undefined {
     }
   }
 
+  // Antigravity CLI stream-json: the final response, not tool or reasoning deltas.
+  if (ev.event === "result" && ev.result?.status === "SUCCESS") {
+    const response = ev.result.response;
+    if (typeof response === "string" && response.trim()) return response.trim();
+  }
+
   // Cursor / Claude result event
   if (t === "result") {
     if (typeof ev.result === "string" && ev.result.trim()) return ev.result.trim();

@@ -4,7 +4,7 @@ import { getPool } from "./db.js";
 import { HttpError } from "./httpError.js";
 import { spawnCollect } from "./spawnCollect.js";
 
-export const CLI_COMMAND_KEYS = ["pi", "claude", "agent", "devin", "codex", "kimi"] as const;
+export const CLI_COMMAND_KEYS = ["pi", "claude", "agent", "devin", "codex", "kimi", "agy"] as const;
 export type CliCommandKey = (typeof CLI_COMMAND_KEYS)[number];
 
 export const CLI_COMMAND_DEFAULTS: Record<CliCommandKey, string> = {
@@ -14,6 +14,7 @@ export const CLI_COMMAND_DEFAULTS: Record<CliCommandKey, string> = {
   devin: "devin",
   codex: "codex",
   kimi: "kimi",
+  agy: "agy",
 };
 
 /** Human labels for settings UI (kind → spawn binary). */
@@ -24,6 +25,7 @@ export const CLI_COMMAND_LABELS: Record<CliCommandKey, string> = {
   devin: "Devin CLI (devin)",
   codex: "Codex CLI (codex)",
   kimi: "Kimi Code CLI (kimi)",
+  agy: "Antigravity CLI (agy)",
 };
 
 const META_KEY = "cli_paths";

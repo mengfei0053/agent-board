@@ -1,4 +1,4 @@
-export type AgentKind = "pi" | "claude" | "cursor" | "devin" | "codex" | "kimi" | "grok";
+export type AgentKind = "pi" | "claude" | "cursor" | "devin" | "codex" | "kimi" | "agy" | "grok";
 
 export type TaskStatus =
   | "draft"

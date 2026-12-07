@@ -44,6 +44,31 @@ class BoardSettingsFormTest {
     }
 
     @Test
+    fun agyProxySettingsRoundTripWhileOldBoardsStayEditable() {
+        val payload = settingsPayload()
+        val form = readBoardSettingsForm(payload)!!
+        val proxy = "http://127.0.0.1:7900"
+        val agy = form.agents.getValue("agy")
+        val changed = form.copy(agents = form.agents + ("agy" to agy.copy(
+            cliPath = "/opt/agy", proxies = agy.proxies + ("HTTPS_PROXY" to proxy),
+        )))
+        val write = settingsPutFormEnvelope("save", 1, "board-1", emptyList(), changed, "settings-key-1")
+        assertEquals("/opt/agy", write.payload.obj("cliPaths")!!.text("agy"))
+        assertEquals(proxy, write.payload.obj("proxyEnv")!!.obj("agy")!!.text("HTTPS_PROXY"))
+
+        val settings = payload.obj("settings")!!
+        val oldPayload = buildJsonObject {
+            put("settings", JsonObject(settings + listOf("cliPaths", "proxyEnv").associateWith { key ->
+                JsonObject(settings.obj(key)!! - "agy")
+            }))
+        }
+        val oldForm = readBoardSettingsForm(oldPayload)!!
+        val oldWrite = settingsPutFormEnvelope("save", 1, "board-1", emptyList(), oldForm, "settings-key-1")
+        assertFalse("agy" in oldWrite.payload.obj("cliPaths")!!)
+        assertFalse("agy" in oldWrite.payload.obj("proxyEnv")!!)
+    }
+
+    @Test
     fun grokOptInNeedsADeployedSlugAndWritesOnlyRouting() {
         val raw = settingsPayload().obj("settings")!!
         val routing = buildJsonObject { put("enabled", true); put("slug", "review-1") }

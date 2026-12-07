@@ -463,6 +463,39 @@ test("board.register accepts the capability names and lookup accepts the new com
   assert.equal(unknownType.code, "bad_type");
 });
 
+test("agy settings preserve CLI paths and model metadata and redact proxy credentials", () => {
+  const path = "/opt/agy/bin/agy";
+  const proxy = "http://user:secret@proxy:8899";
+  const patch = { cliPaths: { agy: path }, proxyEnv: { agy: { HTTPS_PROXY: proxy } } };
+  const put = parseMessage(frame("cmd.settings.put", "agy-settings-put", {
+    boardId: "thinkbook-main",
+    idempotencyKey: "agy-settings-key",
+    ...patch,
+  }));
+  assert.ok(put.ok && put.kind === "cmd.settings.put");
+  assert.deepEqual(put.envelope.payload?.cliPaths, patch.cliPaths);
+  assert.deepEqual(put.envelope.payload?.proxyEnv, patch.proxyEnv);
+
+  const efforts = ["low", "medium", "high", "xhigh", "max"];
+  const proxyRow = { override: proxy, effective: proxy, inherited: false, configured: true, hasCredential: false };
+  const settings = {
+    cliPaths: { agy: { default: "agy", override: path, effective: path, resolved: path, label: "Antigravity CLI (agy)" } },
+    proxyEnv: { agy: { HTTPS_PROXY: proxyRow } },
+    quickPrompts: [],
+    codexSandbox: true,
+    agentModels: { agy: [{ model: "gemini-4-argon", thinkingEfforts: efforts }] },
+    thinkingEfforts: { agy: efforts },
+    modelHistory: { agy: ["gemini-4-argon"] },
+  };
+  const ack = parseMessage(frame("ack", "agy-settings-ack", { ref: "agy-settings-put", stage: "executed", settings }));
+  assert.ok(ack.ok && ack.kind === "ack");
+  const redacted = "http://user:***@proxy:8899";
+  assert.deepEqual(ack.envelope.payload?.settings, {
+    ...settings,
+    proxyEnv: { agy: { HTTPS_PROXY: { ...proxyRow, override: redacted, effective: redacted, hasCredential: true } } },
+  });
+});
+
 test("PROTOCOL.md websocket examples parse", () => {
   for (const file of [path.join(root, "PROTOCOL.md"), path.join(root, "..", "PROTOCOL.md")]) {
     const text = readFileSync(file, "utf8");

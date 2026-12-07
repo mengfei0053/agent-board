@@ -6,6 +6,7 @@ import {
 } from "./agentDefaults.js";
 import {
   AGENT_KINDS,
+  AGY_THINKING_EFFORTS,
   CLAUDE_DEFAULT_EFFORTS,
   normalizeAgentModelRecords,
   PI_THINKING_EFFORTS,
@@ -48,6 +49,7 @@ export const DEFAULT_THINKING_EFFORTS_BY_KIND: Record<AgentKind, readonly string
   devin: CLAUDE_DEFAULT_EFFORTS,
   codex: CLAUDE_DEFAULT_EFFORTS,
   kimi: [],
+  agy: AGY_THINKING_EFFORTS,
   grok: [],
 };
 
@@ -103,7 +105,7 @@ function sanitizeEffort(raw: unknown): string {
 }
 
 function sanitizeAgentModels(raw: Partial<Record<AgentKind, readonly AgentModelRecord[]>> | undefined): AgentModelsByKind {
-  const out: AgentModelsByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], grok: [] };
+  const out: AgentModelsByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [], grok: [] };
   if (!raw || typeof raw !== "object") return out;
   for (const kind of AGENT_KINDS) {
     const records = Array.isArray(raw[kind]) ? raw[kind] : [];
@@ -122,7 +124,7 @@ function sanitizeAgentModels(raw: Partial<Record<AgentKind, readonly AgentModelR
 }
 
 function buildThinkingEffortsByKind(agentModels: AgentModelsByKind): ThinkingEffortsByKind {
-  const out: ThinkingEffortsByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], grok: [] };
+  const out: ThinkingEffortsByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [], grok: [] };
   for (const kind of AGENT_KINDS) {
     const seen = new Set<string>();
     for (const item of agentModels[kind]) {
@@ -149,7 +151,7 @@ function buildThinkingEffortsByKind(agentModels: AgentModelsByKind): ThinkingEff
 }
 
 function sanitizeModelHistory(raw: Partial<Record<AgentKind, readonly string[]>> | undefined): ModelHistoryByKind {
-  const out: ModelHistoryByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], grok: [] };
+  const out: ModelHistoryByKind = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [], grok: [] };
   if (!raw || typeof raw !== "object") return out;
   for (const kind of AGENT_KINDS) {
     const list = Array.isArray(raw[kind]) ? raw[kind] : [];

@@ -22,8 +22,9 @@ test("agent and cwd are required before any local create", () => {
     agent: "gpt",
     cwd: "/home/me/src/app",
   });
-  assert.equal(unknown.ok, false);
-  if (!unknown.ok) assert.equal(unknown.code, "unknown_agent");
+  assert.ok(!unknown.ok);
+  assert.equal(unknown.code, "unknown_agent");
+  assert.match(unknown.message, /\bagy\b/);
 
   const ok = buildCreateBody({
     idempotencyKey: "idem-create-1",
@@ -79,6 +80,13 @@ test("Grok tasks keep their agent for create and snapshot", () => {
   assert.ok(result.ok);
   assert.equal(result.body.kind, "grok");
   assert.equal(mapBoardTask({ id: "task_01", title: "Review", kind: "grok", status: "stopped", updatedAt: 1 })?.agent, "grok");
+});
+
+test("agy tasks keep their agent for create and snapshot", () => {
+  const result = buildCreateBody({ agent: "agy", cwd: "/tmp/project", title: "Review", prompt: "Review this", idempotencyKey: "create-agy-01" });
+  assert.ok(result.ok);
+  assert.equal(result.body.kind, "agy");
+  assert.equal(mapBoardTask({ id: "task_01", title: "Review", kind: "agy", status: "stopped", updatedAt: 1 })?.agent, "agy");
 });
 
 test("archived is not a completion and blocked maps to paused", () => {

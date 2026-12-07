@@ -195,9 +195,10 @@ describe("integration I1–I12", () => {
       if (kind === "devin") {
         return [{ model: "swe-2-high", thinkingEfforts: ["high"] }];
       }
+      if (kind === "agy") return [{ model: "gemini-test", thinkingEfforts: [] }];
       return [{ model: "gpt-6.1-terra", thinkingEfforts: ["low", "medium", "high", "xhigh"] }];
     });
-    assert.equal(firstSync.updated.length, 6);
+    assert.deepEqual([...firstSync.updated].sort(), ["agy", "claude", "codex", "cursor", "devin", "kimi", "pi"]);
     assert.equal(firstSync.failed.length, 0);
 
     const initialResp = await jsonOf(await app.request("/api/agent-models"));
@@ -208,6 +209,8 @@ describe("integration I1–I12", () => {
     assert.deepEqual(initialResp.models.claude, [
       { model: "sonnet", thinkingEfforts: ["low", "medium", "high", "max"] },
     ]);
+
+    assert.deepEqual(initialResp.models.agy, [{ model: "gemini-test", thinkingEfforts: [] }]);
 
     // Second sync: pi updates efforts, adds a model, and removes a stale one; failed agents keep old rows.
     const secondSync = await syncAgentModelsOnStartup(async (kind) => {
@@ -271,7 +274,7 @@ describe("integration I1–I12", () => {
     assert.equal(await upsertAgentModelsForKind("pi", [{ model: "  ", thinkingEfforts: [] }]), 0);
     const sync = await syncAgentModelsOnStartup(async () => [{ model: "  ", thinkingEfforts: [] }]);
     assert.deepEqual(sync.updated, []);
-    assert.equal(sync.failed.length, 6);
+    assert.deepEqual([...sync.failed].sort(), ["agy", "claude", "codex", "cursor", "devin", "kimi", "pi"]);
     assert.deepEqual((await getPool().query("SELECT * FROM agent_models ORDER BY kind, model")).rows, before.rows);
   });
 

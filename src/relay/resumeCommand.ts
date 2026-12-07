@@ -7,6 +7,7 @@ const RESUME_BIN: Record<string, CliCommandKey> = {
   devin: "devin",
   codex: "codex",
   kimi: "kimi",
+  agy: "agy",
 };
 
 /** Same quoting as the web board's copyable resume command. */
@@ -43,6 +44,7 @@ export function resumeCommand(input: {
       break;
     case "claude":
     case "cursor":
+    case "agy":
       cmd = `${qBin} --resume ${qId}`;
       break;
     case "codex":

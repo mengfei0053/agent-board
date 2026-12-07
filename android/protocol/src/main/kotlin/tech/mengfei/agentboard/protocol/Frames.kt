@@ -17,11 +17,15 @@ data class OutgoingAttachment(
 private val visibleKey = Regex("^[\\x21-\\x7E]{8,80}$")
 private val boardIdPattern = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
-val AGENT_KINDS = listOf("pi", "claude", "cursor", "devin", "codex", "kimi", "grok")
+val AGENT_KINDS = listOf("pi", "claude", "cursor", "devin", "codex", "kimi", "agy", "grok")
 
 fun agentEnabled(kind: String?, grokEnabled: Boolean): Boolean = kind != "grok" || grokEnabled
 
-fun agentLabel(kind: String): String = if (kind == "grok") "Grok Bot" else kind
+fun agentLabel(kind: String): String = when (kind) {
+    "grok" -> "Grok Bot"
+    "agy" -> "Antigravity CLI (agy)"
+    else -> kind
+}
 
 fun newMessageId(): String = "m" + UUID.randomUUID().toString().replace("-", "")
 

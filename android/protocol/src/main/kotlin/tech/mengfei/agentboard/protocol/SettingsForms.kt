@@ -28,13 +28,14 @@ val DEFAULT_THINKING_EFFORTS_BY_KIND: Map<String, List<String>> = mapOf(
     "devin" to listOf("low", "medium", "high", "xhigh", "max"),
     "codex" to listOf("low", "medium", "high", "xhigh", "max"),
     "kimi" to emptyList(),
+    "agy" to listOf("low", "medium", "high", "xhigh", "max"),
 )
 
 private val EFFORT_CANONICAL_ORDER = listOf(
     "none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 )
 
-val BOARD_AGENT_KEYS = listOf("codex", "agent", "pi", "claude", "devin", "kimi")
+val BOARD_AGENT_KEYS = listOf("codex", "agent", "pi", "claude", "devin", "kimi", "agy")
 val BOARD_PROXY_KEYS = listOf("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
 
 data class AgentSettingsForm(
@@ -61,6 +62,8 @@ fun readBoardSettingsForm(payload: JsonObject): BoardSettingsForm? {
     val sandbox = settings.bool("codexSandbox") ?: return null
     val agents = linkedMapOf<String, AgentSettingsForm>()
     for (key in BOARD_AGENT_KEYS) {
+        // An older board omits both agy rows; a partial row is still invalid.
+        if (key == "agy" && key !in cliPaths && key !in proxyEnv) continue
         val cli = cliPaths.obj(key) ?: return null
         val proxies = proxyEnv.obj(key) ?: return null
         val overrides = linkedMapOf<String, String>()
@@ -83,12 +86,13 @@ fun settingsPutFormEnvelope(
     form: BoardSettingsForm, idempotencyKey: String,
 ): Envelope {
     val base = settingsPutPromptsEnvelope(id, ts, boardId, prompts, idempotencyKey)
+    val agentKeys = BOARD_AGENT_KEYS.filter { it in form.agents }
     return base.copy(payload = JsonObject(base.payload + buildJsonObject {
         put("cliPaths", buildJsonObject {
-            BOARD_AGENT_KEYS.forEach { key -> put(key, form.agents.getValue(key).cliPath) }
+            agentKeys.forEach { key -> put(key, form.agents.getValue(key).cliPath) }
         })
         put("proxyEnv", buildJsonObject {
-            BOARD_AGENT_KEYS.forEach { key -> put(key, buildJsonObject {
+            agentKeys.forEach { key -> put(key, buildJsonObject {
                 BOARD_PROXY_KEYS.forEach { proxy -> put(proxy, form.agents.getValue(key).proxies.getValue(proxy)) }
             }) }
         })

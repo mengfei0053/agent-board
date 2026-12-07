@@ -140,7 +140,7 @@ const createModelClear = document.getElementById("create-model-clear");
 const createThinkingEffortSelect = document.getElementById("create-thinking-effort");
 const createKindSelect = form?.elements?.namedItem?.("kind") || form?.querySelector?.('select[name="kind"]');
 
-const SUPPORTED_AGENT_KINDS = ["pi", "claude", "cursor", "devin", "codex", "kimi", "grok"];
+const SUPPORTED_AGENT_KINDS = ["pi", "claude", "cursor", "devin", "codex", "kimi", "agy", "grok"];
 let grokBotEnabled = false;
 const agentEnabled = (kind) => kind !== "grok" || grokBotEnabled;
 const agentLabel = (kind) => kind === "grok" ? "Grok Bot" : kind;
@@ -162,6 +162,7 @@ const DEFAULT_EFFORTS_BY_KIND = {
   devin: ["low", "medium", "high", "xhigh", "max"],
   codex: ["low", "medium", "high", "xhigh", "max"],
   kimi: [],
+  agy: ["low", "medium", "high", "xhigh", "max"],
 };
 /** @type {Record<string, { model: string, thinkingEfforts: string[] }[]>} */
 let agentModelsByKind = {
@@ -171,6 +172,7 @@ let agentModelsByKind = {
   devin: [],
   codex: [],
   kimi: [],
+  agy: [],
 };
 let agentModelsLoad = null;
 let agentModelsLoaded = false;
@@ -190,7 +192,7 @@ function normalizeModelItem(raw) {
 }
 
 function normalizeAgentModelsPayload(rawModels) {
-  const next = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], grok: [] };
+  const next = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [], grok: [] };
   if (!rawModels || typeof rawModels !== "object") return next;
   for (const kind of SUPPORTED_AGENT_KINDS) {
     const list = Array.isArray(rawModels[kind]) ? rawModels[kind] : [];
@@ -3026,7 +3028,7 @@ document.getElementById("ws-path-pick")?.addEventListener("click", async () => {
 });
 
 async function promptSkills(kind, workspaceId) {
-  if (!kind || kind === "grok") return [];
+  if (!kind || kind === "grok" || kind === "agy") return [];
   const res = await fetch(`/api/agents/${encodeURIComponent(kind)}/skills`);
   if (!res.ok) throw new Error("读取技能失败");
   const { skills } = await res.json();

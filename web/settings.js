@@ -150,7 +150,7 @@ document.getElementById("btn-copy-pair-code").addEventListener("click", async ()
   }
 });
 
-const CLI_ORDER = ["pi", "claude", "agent", "devin", "codex", "kimi"];
+const CLI_ORDER = ["pi", "claude", "agent", "devin", "codex", "kimi", "agy"];
 const AGENT_KIND_BY_CLI = {
   pi: "pi",
   claude: "claude",
@@ -158,6 +158,7 @@ const AGENT_KIND_BY_CLI = {
   devin: "devin",
   codex: "codex",
   kimi: "kimi",
+  agy: "agy",
 };
 const EFFORT_CANONICAL_ORDER = [
   "none",
@@ -177,6 +178,7 @@ const DEFAULT_EFFORTS_BY_KIND = {
   devin: ["low", "medium", "high", "xhigh", "max"],
   codex: ["low", "medium", "high", "xhigh", "max"],
   kimi: [],
+  agy: ["low", "medium", "high", "xhigh", "max"],
 };
 const PROXY_ORDER = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"];
 
@@ -187,6 +189,7 @@ const KIND_LABELS = {
   devin: "Devin",
   codex: "Codex",
   kimi: "Kimi Code",
+  agy: "Antigravity CLI (agy)",
 };
 
 const PROXY_LABELS = {
@@ -214,9 +217,9 @@ const grokBotTeamId = document.getElementById("grok-bot-team-id");
 /** @type {Record<string, { model: string, thinkingEffort: string }>} */
 let lastAgentDefaults = {};
 /** @type {Record<string, { model: string, thinkingEfforts: string[] }[]>} */
-let lastAgentModels = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [] };
+let lastAgentModels = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [] };
 /** @type {Record<string, string[]>} */
-let lastThinkingEfforts = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [] };
+let lastThinkingEfforts = { pi: [], claude: [], cursor: [], devin: [], codex: [], kimi: [], agy: [] };
 
 function agentKindOf(cliKey) {
   return AGENT_KIND_BY_CLI[cliKey] || cliKey;

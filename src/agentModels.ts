@@ -14,6 +14,7 @@ export const AGENT_KINDS: readonly AgentKind[] = [
   "devin",
   "codex",
   "kimi",
+  "agy",
   "grok",
 ];
 
@@ -34,6 +35,8 @@ export const CLAUDE_DEFAULT_EFFORTS = [
   "xhigh",
   "max",
 ] as const;
+
+export const AGY_THINKING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 const KNOWN_EFFORTS_ORDER = [
   "none",
@@ -540,6 +543,16 @@ function probeClaudeInitialize(
   });
 }
 
+/** `agy models` prints the CLI model ID, a tab, then its display name. */
+export function parseAgyModelsOutput(stdout: string): AgentModelRecord[] {
+  const models: AgentModelRecord[] = [];
+  for (const line of stripAnsi(stdout).split(/\r?\n/)) {
+    const match = /^([\w][\w./:-]*)\t[^\t\r\n]+$/.exec(line.trim());
+    if (match) models.push({ model: match[1], thinkingEfforts: [] });
+  }
+  return normalizeAgentModelRecords(models);
+}
+
 function cliKeyForAgent(kind: Exclude<AgentKind, "grok">): CliCommandKey {
   return kind === "cursor" ? "agent" : kind;
 }
@@ -658,6 +671,16 @@ export async function fetchAgentModelsFromCli(
     return parsed;
   }
 
+  if (kind === "agy") {
+    const res = await spawnCollect(cmd, ["models"], { env, timeoutMs, maxBytes });
+    if (res.code !== 0 || res.timedOut) {
+      throw new Error(res.stderr.trim() || `agy models exited ${res.code}`);
+    }
+    const parsed = parseAgyModelsOutput(res.stdout);
+    if (!parsed.length) throw new Error("agy returned no models");
+    return parsed;
+  }
+
   if (kind === "codex") {
     const res = await spawnCollect(cmd, ["debug", "models"], {
       env,
@@ -722,6 +745,7 @@ export async function readAgentModels(
     devin: [],
     codex: [],
     kimi: [],
+    agy: [],
     grok: [],
   };
   const params: unknown[] = [];
