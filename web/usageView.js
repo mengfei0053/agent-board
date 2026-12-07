@@ -49,9 +49,16 @@ export const sources = {
   "pi.session_child": "Pi · 关联子会话",
   "claude.result": "Claude Code · result（轮次）",
   "codex.turn": "Codex · turn（轮次）",
-  "agy.result": "AGY · result（轮次）",
+  "agy.round": "Antigravity CLI · round（轮次）",
+  "agy.result": "Antigravity CLI · 旧版 AGY · result（轮次）",
 };
-const turnSources = new Set(["claude.result", "codex.turn", "agy.result"]);
+const turnSources = new Set(["claude.result", "codex.turn", "agy.round", "agy.result"]);
+export function dimensionLabel(dim, name, agyUnknown = false) {
+  if (name != null) return name;
+  if (agyUnknown && dim === "provider") return "未上报（Antigravity CLI）";
+  if (agyUnknown && dim === "model") return "AGY 未上报实际模型";
+  return `未知${{ provider: "供应商", model: "模型", agent: " Agent" }[dim]}`;
+}
 export function kind(r) {
   if (r.requests === 1) return "调用记录";
   const piSource = r.source === "pi.message_end" || r.source === "pi.session_child";
@@ -87,9 +94,14 @@ export function ms(n) {
   if (n == null) return "—";
   return n < 1000 ? `${exact(n)} ms` : `${+(n / 1000).toFixed(2)} s`;
 }
+export function firstToken(r) {
+  const value = ms(r.firstTokenMs);
+  return r.firstTokenMs != null && r.firstTokenBasis === "agy-round" ? `${value}（轮次首字）` : value;
+}
 export function speed(r) {
   if (r.speed == null) return "—";
-  return `${r.speedEstimated ? "≈ " : ""}${+r.speed.toFixed(1)} tok/s`;
+  const basis = r.speedBasis === "agy-steps" ? "（步骤估算）" : "";
+  return `${r.speedEstimated ? "≈ " : ""}${+r.speed.toFixed(1)} tok/s${basis}`;
 }
 export const metrics = {
   costUsd: {
@@ -114,16 +126,24 @@ export const metrics = {
     label: "缓存命中率",
     count: "cacheRecords",
     format: pct,
-    help: "Σ缓存读 ÷ Σ(新增输入 + 缓存读 + 缓存写)，仅计分母已知的记录。Codex 输入已含缓存读，无独立写桶。",
+    ratio: true,
+    help: "Σ缓存读 ÷ Σ(新增输入 + 缓存读 + 缓存写)，仅计分母已知的记录，不含 AGY。Codex 输入已含缓存读，无独立写桶。",
+  },
+  agyCacheRate: {
+    label: "AGY 缓存命中率",
+    count: "agyCacheRecords",
+    format: pct,
+    ratio: true,
+    help: "Antigravity CLI 的 Σ缓存读 ÷ Σ(新增输入 + 缓存读)，不计缓存写入，不与其他 Agent 混算。",
   },
 };
 export const parts = { input: "新增输入", output: "输出", cacheWrite: "缓存写入", cacheRead: "缓存命中" };
 export const perfHelp = {
   successRate: "成功 ÷（成功 + 失败）。只统计有明确成功或失败结果的调用记录。中止单列。",
   speed:
-    "成功调用：Σ输出 ÷ Σ生成秒数（首字至结束，≥100 Tokens）。缺首字才用 ≥200 Tokens 的全程耗时估算（≈），两类不混算；>10,000 tok/s 不计。",
+    "成功调用：Σ输出 ÷ Σ生成秒数（首字至结束，≥100 Tokens）。缺首字才用 ≥200 Tokens 的全程耗时估算（≈），两类不混算；>10,000 tok/s 不计。AGY 步骤估算以 CLI 有计时的响应步骤计算，不用整个轮次耗时。",
   firstTokenMs:
-    "成功调用从开始到首个非空文本增量的 Board 观测延迟；分组为已知样本的中位数。非 HTTP 首包；无计时为 —。",
+    "Board 从调用开始（AGY 为轮次开始）到首个非空文本增量的观测延迟，非 HTTP 首包。分组为同一计时口径下已知样本的中位数；无计时为 —。",
 };
 export const breakdownMetrics = {
   requests: {

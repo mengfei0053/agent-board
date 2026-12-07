@@ -190,6 +190,56 @@ it("local exact-model pricing fills only missing known buckets and is reversible
   assert.equal((await read(query("agent=codex"))).summary.costUsd, null);
 });
 
+it("keeps AGY round metrics separate and exposes model provenance and upstream-unknown groups", async () => {
+  const start = base + 3 * day;
+  const agy: RunnerUsage = {
+    key: "agy:round", source: "agy.round", status: "success", durationMs: 5000, firstTokenMs: 1200,
+    agyTimedOutput: 180, agyStepMs: 900, input: 50, output: 200, cacheRead: 150, cacheWrite: null,
+    total: 400, costUsd: null, requests: null,
+  };
+  recordUsage("agy-new", "agy", agy, start + 1);
+  recordUsage("agy-config", "agy", { ...agy, model: "shared", modelSource: "configured" }, start + 2);
+  recordUsage("agy-fail", "agy", { ...agy, status: "failed", firstTokenMs: undefined, input: null, cacheRead: null, total: null }, start + 3);
+  recordUsage("agy-legacy", "agy", { ...agy, source: "agy.result", firstTokenMs: undefined }, start + 4);
+  save("pi-new", { model: "shared", provider: undefined }, start + 5);
+  const url = `/api/usage?from=${start}&to=${start + day}&bucket=day`;
+  const r = await read(url);
+  assert.equal(r.summary.agyCacheRate, 0.75);
+  assert.equal(r.summary.agyCacheRecords, 2);
+  assert.equal(r.summary.cacheRate, 1 / 3);
+  assert.equal(r.trend[0].agyCacheRate, 0.75);
+  const group = r.byAgent.find((g: any) => g.agent === "agy");
+  assert.equal(group.firstTokenMs, 1200);
+  assert.equal(group.firstTokenBasis, "agy-round");
+  assert.equal(group.firstTokenRecords, 2);
+  assert.equal(group.speed, 200);
+  assert.equal(group.speedEstimated, true);
+  assert.equal(group.speedBasis, "agy-steps");
+  assert.equal(group.agyStepSamples, 2);
+  assert.equal(group.calls, null);
+  assert.equal(r.models.find((g: any) => g.model === "shared").configuredModelRecords, 1);
+  assert.equal(r.models.find((g: any) => g.model === "shared").firstTokenMs, 100);
+  assert.equal(r.models.find((g: any) => g.model === "shared").speedBasis, null);
+  assert.equal(r.logs[3].modelSource, "configured");
+  assert.equal(r.logs[3].provider, null);
+  assert.equal(r.logs[3].agyCacheRate, 0.75);
+  assert.equal(r.logs[3].firstTokenBasis, "agy-round");
+  assert.equal(r.logs[3].speedBasis, "agy-steps");
+  assert.equal(r.logs[1].agyCacheRate, null);
+  assert.equal(r.logs[1].speed, null);
+  assert.equal(r.logs[2].speed, null);
+  assert.equal(r.choices.agyUnknownProvider, true);
+  assert.equal(r.choices.otherUnknownProvider, true);
+  assert.equal(r.choices.agyUnknownModel, true);
+  assert.equal(r.choices.otherUnknownModel, false);
+  assert.equal(r.providers.find((g: any) => g.agyUnknown).records, 4);
+  assert.equal((await read(`${url}&providerAgyUnknown=1&modelAgyUnknown=1`)).summary.records, 3);
+  assert.equal((await read(`${url}&providerOtherUnknown=1`)).summary.records, 1);
+  assert.equal((await read(`${url}&providerUnknown=1`)).summary.records, 5);
+  for (const q of ["providerAgyUnknown=0", "providerOtherUnknown=1&providerUnknown=1", "modelAgyUnknown=1&model=shared"])
+    assert.equal((await app.request(`${url}&${q}`)).status, 400, q);
+});
+
 it("all-history totals are not limited to heatmap viewport; half-open bins handle repeated and fractional-offset hours", async () => {
   const r = await read(
     `/api/usage?from=0&to=${base + day}&bucket=day&chartFrom=${base - day}&chartTo=${base}`,

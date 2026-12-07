@@ -30,7 +30,8 @@ function usageRow(run: string, agent: AgentKind, u: RunnerUsage, at: number) {
   const eventKey = createHash("sha256").update(u.key).digest("hex");
   return [run, eventKey, at, agent, usageLabel(u.model) ?? null, u.input, u.output, u.cacheRead, u.cacheWrite, u.total, u.costUsd, u.requests,
     usageLabel(u.provider) ?? null, u.source ?? null, u.status ?? null, u.costSource ?? null, u.durationMs ?? null, u.firstTokenMs ?? null,
-    u.status === "failed" ? usageErrorSummary(u.errorMessage) ?? null : null];
+    u.status === "failed" ? usageErrorSummary(u.errorMessage) ?? null : null,
+    u.modelSource ?? null, u.agyTimedOutput ?? null, u.agyStepMs ?? null];
 }
 
 function insertUsage(rows: readonly (readonly unknown[])[]) {

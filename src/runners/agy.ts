@@ -34,10 +34,14 @@ export const agyRunner: Runner = {
     if (opts?.continuePrompt?.trim() && !task.sessionId) {
       hooks.onLog(JSON.stringify({ type: "continue_new_session", kind: "agy" }));
     }
-    const parseUsage = createUsageParser("agy");
+    const args = buildAgyArgs(task, opts);
+    const parseUsage = createUsageParser("agy", () => performance.now(), {
+      resumed: Boolean(opts?.continuePrompt?.trim() && task.sessionId),
+      configuredModel: task.model,
+    });
     let deniedPermission: string | undefined;
     let hasResponse = false;
-    return spawnLogged(resolveCliCommand("agy"), buildAgyArgs(task, opts), task.cwd, {
+    return spawnLogged(resolveCliCommand("agy"), args, task.cwd, {
       ...hooks,
       onLog: (line, source) => {
         if (source === "stderr") {
@@ -69,9 +73,9 @@ export const agyRunner: Runner = {
       classifyLine: (line, h) => {
         const ev = parseEvent(line);
         if (!ev || typeof ev.event !== "string") return;
+        const usage = parseUsage(ev);
+        if (usage) h.onUsage?.(usage);
         if (ev.event === "result") {
-          const usage = parseUsage(ev);
-          if (usage) h.onUsage?.(usage);
           const result = fields(ev.result);
           if (result?.status === "SUCCESS" && typeof result.response === "string" && result.response.trim()) {
             hasResponse = true;

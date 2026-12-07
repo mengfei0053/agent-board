@@ -3,6 +3,7 @@ import {
   breakdownMetrics,
   button,
   covered,
+  dimensionLabel,
   display,
   el,
   exact,
@@ -22,6 +23,8 @@ import { usageTables } from "./usageTables.js";
 const DAY = 86400000;
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const state = { agent: "", provider: "", model: "", metric: "calls", back: 0, page: 1, pageSize: 25 };
+const unknownFilters = { "?": "Unknown", "?agy": "AgyUnknown", "?other": "OtherUnknown" };
+const dimensionSuffix = { provider: "Provider", model: "Model" };
 const extraMetrics = {
   ...breakdownMetrics,
   ...Object.fromEntries(
@@ -41,17 +44,22 @@ const renderTables = usageTables(
     remember("pageSize", size);
     load();
   },
-  (dim, name) => {
+  (dim, name, agyUnknown) => {
     if (dim === "agent") selectAgent(name);
     else {
-      state[dim] = choiceValue(name);
+      state[dim] = name === null && agyUnknown ? "?agy" : choiceValue(dim, name);
       if (dim === "provider") state.model = "";
       reset();
     }
   },
 );
-function choiceValue(value) {
-  return value === null ? "?" : `=${value}`;
+function choiceValue(dim, value) {
+  if (value !== null) return `=${value}`;
+  const hasSplit = typeof data.choices[`otherUnknown${dimensionSuffix[dim]}`] === "boolean";
+  return hasSplit ? "?other" : "?";
+}
+function choiceLabel(dim, value) {
+  return value.startsWith("?") ? dimensionLabel(dim, null, value === "?agy") : value.slice(1);
 }
 function restore(id, fallback) {
   const control = $(id),
@@ -109,20 +117,29 @@ function filters() {
   if ($("status").value) query.set("status", $("status").value);
   for (const dim of ["provider", "model"]) {
     const v = state[dim];
-    if (v === "?") query.set(`${dim}Unknown`, "1");
+    if (unknownFilters[v]) query.set(`${dim}${unknownFilters[v]}`, "1");
     else if (v) query.set(dim, v.slice(1));
   }
   return { query, bucket, isHeat };
 }
-function choices(dim, values) {
+function choices(dim) {
   const select = $(dim),
-    label = dim === "provider" ? "供应商" : "模型";
+    isProvider = dim === "provider",
+    label = isProvider ? "供应商" : "模型",
+    suffix = dimensionSuffix[dim],
+    options = data.choices;
   select.replaceChildren(new Option(`全部${label}`, ""));
-  for (const v of values) select.add(new Option(v ?? `未知${label}`, choiceValue(v)));
+  for (const v of options[`${dim}s`]) {
+    if (v !== null) select.add(new Option(v, choiceValue(dim, v)));
+    else if (options[`otherUnknown${suffix}`] !== false) {
+      const value = choiceValue(dim, v);
+      select.add(new Option(choiceLabel(dim, value), value));
+    }
+  }
+  if (options[`agyUnknown${suffix}`]) select.add(new Option(choiceLabel(dim, "?agy"), "?agy"));
   const selected = state[dim];
   if (selected && ![...select.options].some((o) => o.value === selected)) {
-    const name = selected === "?" ? `未知${label}` : selected.slice(1);
-    select.add(new Option(`${name}（无记录）`, selected));
+    select.add(new Option(`${choiceLabel(dim, selected)}（无记录）`, selected));
   }
   select.value = selected;
 }
@@ -137,6 +154,7 @@ function renderCards() {
   const outcomes = Object.hasOwn(row, "statusRecords") ? row : rollupOutcomes(data.byAgent);
   for (const [k, m] of Object.entries(metrics)) {
     const b = $(`card-${k}`);
+    if (k === "agyCacheRate") b.hidden = !row[m.count] && state.agent !== "agy" && state.metric !== k;
     b.setAttribute("aria-pressed", String(k === state.metric));
     b.lastElementChild.replaceChildren(covered(m.format(row[k]), row[m.count], row.records));
     b.title = `${m.help}\n原值 ${exact(row[k])} · 覆盖 ${exact(row[m.count])}/${exact(row.records)} 条`;
@@ -179,8 +197,8 @@ function render() {
   renderCards();
   plot();
   renderTables(data);
-  choices("provider", data.choices.providers);
-  choices("model", data.choices.models);
+  choices("provider");
+  choices("model");
   const r = data.summary;
   $("coverage").textContent =
     `${timezone} · 共 ${exact(r.records)} 条用量记录（含轮次），其中 ${exact(r.legacyRecords)} 条旧版。` +
@@ -277,8 +295,8 @@ async function load(quiet = false) {
 for (const [key, name] of [["", "全部"], ...Object.entries(names)]) {
   const b = button(name, () => selectAgent(key));
   b.dataset.agent = key;
-  b.title = `筛选 ${name} Agent`;
-  if (key && !["pi", "claude", "codex"].includes(key)) b.title += "（尚未采集）";
+  b.title = `筛选 ${key === "agy" ? "Antigravity CLI（AGY）" : name} Agent`;
+  if (key && !["pi", "claude", "codex", "agy"].includes(key)) b.title += "（尚未采集）";
   $("agents").append(b);
 }
 for (const [k, m] of Object.entries(metrics)) {

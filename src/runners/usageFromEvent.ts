@@ -58,32 +58,94 @@ const agyStatuses = new Map<unknown, NonNullable<RunnerUsage["status"]>>([
   ["SUCCESS", "success"], ["ERROR", "failed"], ["CANCELED", "aborted"], ["INTERRUPTED", "aborted"],
 ]);
 
-function agyResult(ev: Fields): RunnerUsage | undefined {
-  if (ev.event !== "result") return;
-  const result = fields(ev.result);
-  if (!result) return;
-  const status = agyStatuses.get(result.status);
-  if (!status) return;
-  const u = fields(result.usage) ?? {};
+type AgyOptions = { resumed?: boolean; configuredModel?: string };
+
+function agyTokens(raw: unknown) {
+  const u = fields(raw) ?? {};
   const parts = [count(u.input_tokens), count(u.output_tokens), count(u.cache_read_tokens)] as const;
   // The CLI can emit an all-zero summary without observing any model usage.
-  const [input, output, cacheRead] = parts.some((n) => n !== null && n > 0) ? parts : [null, null, null];
-  const seconds = result.duration_seconds;
-  const durationMs = typeof seconds === "number" && seconds >= 0 ? count(Math.round(seconds * 1000)) : null;
-  return {
-    key: "agy:result",
-    source: "agy.result",
-    status,
-    errorMessage: status === "failed" ? text(result.error) : undefined,
-    durationMs: durationMs ?? undefined,
-    input,
-    output,
-    cacheRead,
-    cacheWrite: null,
-    // CLI total excludes cache reads; its output already includes thinking.
-    total: sum(input, output, cacheRead),
-    costUsd: null,
-    requests: null,
+  return parts.some((n) => n !== null && n > 0) ? parts : undefined;
+}
+
+type AgyStep = { tokens: NonNullable<ReturnType<typeof agyTokens>>; durationMs: number | null };
+
+function agyMillis(seconds: unknown) {
+  return typeof seconds === "number" && seconds >= 0 ? count(Math.round(seconds * 1000)) : null;
+}
+
+function summarizeAgySteps(steps: Iterable<AgyStep>) {
+  let input: number | null = 0, output: number | null = 0, cacheRead: number | null = 0;
+  let timedOutput: number | null = 0, timedMs: number | null = 0;
+  for (const { tokens: [stepInput, stepOutput, stepCache], durationMs } of steps) {
+    input = sum(input, stepInput);
+    output = sum(output, stepOutput);
+    cacheRead = sum(cacheRead, stepCache);
+    if (stepOutput !== null && durationMs) {
+      timedOutput = sum(timedOutput, stepOutput);
+      timedMs = sum(timedMs, durationMs);
+    }
+  }
+  return { tokens: [input, output, cacheRead] as const, timedOutput, timedMs };
+}
+
+function agySteps(now: () => number, { resumed, configuredModel }: AgyOptions) {
+  const started = now();
+  const steps = new Map<number, AgyStep>();
+  const models = new Set<string>(), providers = new Set<string>();
+  let firstTokenMs: number | undefined;
+  const collectLabels = (event: Fields) => {
+    const model = usageLabel(event.model);
+    const provider = usageLabel(event.provider) ?? usageLabel(event.model_provider);
+    if (model) models.add(model);
+    if (provider) providers.add(provider);
+  };
+  const observeStep = (step: Fields | undefined) => {
+    if (step?.step_type !== "agent_response") return;
+    collectLabels(step);
+    if (firstTokenMs === undefined && (step.state === "ACTIVE" || step.state === "DONE") && text(step.text_delta)) {
+      firstTokenMs = count(Math.round(now() - started)) ?? undefined;
+    }
+    const index = count(step.step_index);
+    if (step.state !== "DONE" || index === null || steps.has(index)) return;
+    const tokens = agyTokens(step.usage);
+    if (tokens) steps.set(index, { tokens, durationMs: agyMillis(step.duration_seconds) });
+  };
+  const finish = (result: Fields): RunnerUsage | undefined => {
+    const status = agyStatuses.get(result.status);
+    if (!status) return;
+    collectLabels(result);
+    const { tokens, timedOutput, timedMs } = summarizeAgySteps(steps.values());
+    // A resumed CLI result is cumulative. Without step data we cannot isolate this round.
+    const [input, output, cacheRead] = steps.size ? tokens : (!resumed && agyTokens(result.usage)) || [null, null, null];
+    const reportedModel = models.size === 1 ? models.values().next().value : undefined;
+    const model = reportedModel ?? (models.size === 0 ? usageLabel(configuredModel) : undefined);
+    return {
+      key: "agy:round",
+      source: "agy.round",
+      status,
+      errorMessage: status === "failed" ? text(result.error) : undefined,
+      durationMs: count(Math.round(now() - started)) ?? undefined,
+      firstTokenMs,
+      agyTimedOutput: timedMs ? timedOutput ?? undefined : undefined,
+      agyStepMs: timedMs || undefined,
+      model,
+      modelSource: model ? (reportedModel ? "reported" : "configured") : undefined,
+      provider: providers.size === 1 ? providers.values().next().value : undefined,
+      input,
+      output,
+      cacheRead,
+      cacheWrite: null,
+      // CLI total excludes cache reads; its output already includes thinking.
+      total: sum(input, output, cacheRead),
+      costUsd: null,
+      requests: null,
+    };
+  };
+  return (ev: Fields) => {
+    if (ev.event === "step_update") observeStep(fields(ev.step_update));
+    if (ev.event !== "result") return;
+    const result = fields(ev.result);
+    if (result) return finish(result);
   };
 }
 
@@ -220,13 +282,14 @@ export function piMessageUsage(msg: Fields, key: string): RunnerUsage {
 }
 
 /** One parser per invocation; only final usage fields and explicit failure diagnostics. */
-export function createUsageParser(kind: "claude" | "codex" | "pi" | "agy", now = Date.now) {
-  const parse = { claude: claudeResult, codex: codexTurns(now), pi: piMessages(now), agy: agyResult }[kind];
+export function createUsageParser(kind: "claude" | "codex" | "pi" | "agy", now = Date.now, agyOptions: AgyOptions = {}) {
+  const parse = { claude: claudeResult, codex: codexTurns(now), pi: piMessages(now), agy: () => agySteps(now, agyOptions) };
+  const read = kind === "agy" ? parse.agy() : parse[kind];
   const seen = new Set<string>();
   return (event: unknown): RunnerUsage | undefined => {
     const ev = fields(event);
     if (!ev) return;
-    const row = parse(ev);
+    const row = read(ev);
     if (!row || seen.has(row.key)) return;
     if (
       !row.status &&

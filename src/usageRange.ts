@@ -69,9 +69,11 @@ export function usageRange(q: Record<string, string>) {
   if (q.agent !== undefined && !AGENT_KINDS.includes(q.agent as AgentKind))
     throw new HttpError(400, "invalid agent");
   for (const dim of ["provider", "model"]) {
+    const flags = ["Unknown", "AgyUnknown", "OtherUnknown"].map((suffix) => q[`${dim}${suffix}`]);
+    const selected = flags.filter((flag) => flag !== undefined);
     if (
       (q[dim] !== undefined && usageLabel(q[dim]) !== q[dim]) ||
-      (q[`${dim}Unknown`] !== undefined && (q[`${dim}Unknown`] !== "1" || q[dim] !== undefined))
+      selected.length > 1 || (selected.length === 1 && (selected[0] !== "1" || q[dim] !== undefined))
     )
       throw new HttpError(400, `invalid ${dim}`);
   }

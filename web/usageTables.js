@@ -4,9 +4,11 @@ import {
   button,
   costs,
   dateTime,
+  dimensionLabel,
   display,
   el,
   exact,
+  firstToken,
   kind,
   metrics,
   money,
@@ -35,9 +37,14 @@ const groupCols = [
     label: "速度 ⓘ",
     help: perfHelp.speed,
     format: (_value, row) => speed(row),
-    samples: (row) => row.measuredSamples || row.estimatedSamples,
+    samples: (row) => row.speedBasis === "agy-steps" ? row.agyStepSamples : row.measuredSamples || row.estimatedSamples,
   }],
-  ["firstTokenMs", { label: "首字 ⓘ", help: perfHelp.firstTokenMs, format: ms, count: "firstTokenRecords" }],
+  ["firstTokenMs", {
+    label: "首字 ⓘ",
+    help: perfHelp.firstTokenMs,
+    format: (_value, row) => firstToken(row),
+    count: "firstTokenRecords",
+  }],
 ];
 const logCols = [
   ["at", "时间 ↓"],
@@ -50,6 +57,7 @@ const logCols = [
   ["output", "输出"],
   ["cacheRead", "缓存命中"],
   ["cacheWrite", "缓存写入"],
+  ["agyCacheRate", metrics.agyCacheRate.label],
   ["costUsd", "成本"],
   ["durationMs", "耗时"],
   ["firstTokenMs", "首字"],
@@ -65,9 +73,9 @@ const logFormat = {
   output: tokens,
   cacheRead: tokens,
   cacheWrite: tokens,
+  agyCacheRate: metrics.agyCacheRate.format,
   costUsd: money,
   durationMs: ms,
-  firstTokenMs: ms,
   source: (x) => sources[x] ?? "旧版记录",
 };
 const defaults = [
@@ -95,32 +103,39 @@ function empty(body, count, msg = "此筛选范围暂无记录") {
   td.className = "u-empty";
   td.textContent = msg;
 }
-function dimensionLabel(dim, name) {
-  return name ?? `未知${{ provider: "供应商", model: "模型", agent: " Agent" }[dim]}`;
+function isAgy(r) {
+  return r.agent === "agy" || r.source === "agy.round" || r.source === "agy.result";
+}
+function logDimension(r, dim) {
+  const value = r[dim];
+  if (value == null) return isAgy(r) ? dimensionLabel(dim, null, true) : null;
+  return dim === "model" && r.modelSource === "configured" ? `${value}（任务指定）` : value;
 }
 function detail(r) {
   const dl = el("dl");
   const fields = [
     ["记录时间", dateTime(r.at)],
     ["Agent", names[r.agent]],
-    ["供应商", r.provider],
-    ["模型", r.model],
+    ["供应商", logDimension(r, "provider")],
+    ["模型", logDimension(r, "model")],
     ["统计单位", kind(r)],
     [breakdownMetrics.requests.label, exact(r.requests)],
     ["状态", statuses[r.status]],
     ...Object.entries(parts).map(([k, label]) => [label, exact(r[k])]),
+    ...(isAgy(r) ? [[metrics.agyCacheRate.label, metrics.agyCacheRate.format(r.agyCacheRate)]] : []),
     ["总 Tokens", exact(r.tokens)],
     [`费用（${display.currency}）`, money(r.costUsd)],
     ["原始费用（USD）", exact(r.costUsd)],
     ["费用来源", costs[r.costSource]],
     ["耗时", ms(r.durationMs)],
-    ["首字延迟", ms(r.firstTokenMs)],
+    ["首字延迟", firstToken(r)],
     ["速度", speed(r)],
     ["记录来源", sources[r.source] ?? "旧版 Board 记录"],
   ];
   for (const [label, value] of fields) dl.append(el("dt", label), el("dd", value ?? "—（未知）"));
   const body = $("detail-body");
   body.replaceChildren(dl, el("p", perfHelp.successRate), el("p", perfHelp.speed));
+  if (r.firstTokenBasis === "agy-round") body.append(el("p", perfHelp.firstTokenMs));
   if (r.status === "failed") {
     const error = el("div", undefined, "u-detail-error");
     const heading = kind(r) === "轮次" ? "轮次失败" : "请求失败";
@@ -133,6 +148,8 @@ function detail(r) {
   $("detail").showModal();
 }
 function logValue(r, k) {
+  if (k === "provider" || k === "model") return logDimension(r, k) ?? "—";
+  if (k === "firstTokenMs") return firstToken(r);
   if (k === "speed") return speed(r);
   return logFormat[k] ? (logFormat[k](r[k]) ?? "—") : (r[k] ?? "—");
 }
@@ -159,8 +176,12 @@ export function usageTables(onPage, onFilter) {
   }
   function groupTable(table, rows, dim, sort) {
     const header = heads(table),
-      list = rows.map((r) => ({ ...r, name: r[dim] }));
-    for (const [key, column] of groupCols) {
+      list = rows.map((r) => ({ ...r, name: r[dim] })),
+      columns = rows.some((r) => r.agyCacheRecords > 0 || r.agyCacheRate != null)
+        ? [...groupCols, ["agyCacheRate", metrics.agyCacheRate]]
+        : groupCols;
+    if (!columns.some(([key]) => key === sort.key)) Object.assign(sort, groupSort());
+    for (const [key, column] of columns) {
       const label = key === "name" ? { agent: "Agent", provider: "供应商", model: "模型" }[dim] : column.label;
       const th = el("th");
       th.scope = "col";
@@ -182,11 +203,17 @@ export function usageTables(onPage, onFilter) {
     const body = table.createTBody();
     for (const r of sorted(list, sort.key, sort.direction)) {
       const tr = body.insertRow();
-      const name = dimensionLabel(dim, dim === "agent" ? names[r.name] : r.name);
-      const link = button(name, () => onFilter(dim, r.name), "按此项筛选全部指标和列表");
+      const name = dimensionLabel(dim, dim === "agent" ? names[r.name] : r.name, r.agyUnknown);
+      const link = button(name, () => onFilter(dim, r.name, r.agyUnknown), "按此项筛选全部指标和列表");
       link.className = "u-link";
-      tr.insertCell().append(link);
-      for (const [k, column] of groupCols.slice(1)) {
+      const nameCell = tr.insertCell();
+      nameCell.append(link);
+      if (dim === "model" && r.configuredModelRecords > 0) {
+        const mark = el("small", `任务指定 ${exact(r.configuredModelRecords)} 条`, "u-badge");
+        mark.title = "这些记录使用的是任务配置值，不代表实际使用的模型";
+        nameCell.append(mark);
+      }
+      for (const [k, column] of columns.slice(1)) {
         const td = tr.insertCell();
         const count = column.samples?.(r) ?? r[column.count];
         const value = column.format(r[k], r);
@@ -194,10 +221,11 @@ export function usageTables(onPage, onFilter) {
         td.title =
           `${value} · ${k === "successRate" ? "成功或失败" : "已知"} ${exact(count)} / ${exact(r.records)} 条` +
           (k === "tokens" ? ` · ${exact(r.tokens)} Tokens` : "");
+        if (k === "speed" || k === "firstTokenMs") td.title += `\n${perfHelp[k]}`;
         if (r[k] == null) td.className = "u-unknown";
       }
     }
-    if (!list.length) empty(body, groupCols.length);
+    if (!list.length) empty(body, columns.length);
   }
   function renderLogs() {
     const table = $("table"),
@@ -206,7 +234,7 @@ export function usageTables(onPage, onFilter) {
     for (const [k, label] of visible) {
       const th = el("th", label);
       th.scope = "col";
-      th.title = perfHelp[k] ?? breakdownMetrics[k]?.help ?? label;
+      th.title = perfHelp[k] ?? breakdownMetrics[k]?.help ?? metrics[k]?.help ?? label;
       if (k === "at") th.setAttribute("aria-sort", "descending");
       header.append(th);
     }
@@ -215,7 +243,7 @@ export function usageTables(onPage, onFilter) {
       const tr = body.insertRow();
       tr.className = "u-log-row";
       tr.onclick = () => detail(r);
-      tr.title = `${kind(r)} · ${sources[r.source] ?? "旧版记录"} · 耗时 ${ms(r.durationMs)} · 首字 ${ms(r.firstTokenMs)} · 缓存写入 ${exact(r.cacheWrite)}`;
+      tr.title = `${kind(r)} · ${sources[r.source] ?? "旧版记录"} · 耗时 ${ms(r.durationMs)} · 首字 ${firstToken(r)} · 缓存写入 ${exact(r.cacheWrite)}`;
       for (const [k] of visible) {
         const td = tr.insertCell(),
           v = logValue(r, k);
@@ -238,6 +266,9 @@ export function usageTables(onPage, onFilter) {
           if (r[k] == null) td.className = "u-unknown";
         }
         if (k === "costUsd") td.title = costs[r.costSource] ?? "费用未知";
+        if (k === "model" && r.modelSource === "configured") td.title = "任务配置值，不代表实际使用的模型";
+        if (k === "model" && r.modelSource === "reported") td.title = "CLI 上报的实际模型";
+        if (k === "speed" || k === "firstTokenMs") td.title = perfHelp[k];
       }
     }
     if (!data.logs.length) empty(body, visible.length);

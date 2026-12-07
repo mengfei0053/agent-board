@@ -92,13 +92,19 @@ it("collects AGY Start and Continue as separate rounds without counting duplicat
     await rm(root, { recursive: true, force: true });
   });
   await writeFile(cli, `#!${process.execPath}
-const usage = (n) => ({ input_tokens: n, output_tokens: 5, cache_read_tokens: 100, total_tokens: n + 5 });
-const result = (n) => ({ event: "result", result: { conversation_id: "conv-agy", status: "SUCCESS",
-  duration_seconds: 1.25, num_turns: 3, response: "OK", usage: usage(n) } });
+const usage = (n, rounds = 1) => ({ input_tokens: n, output_tokens: 5 * rounds, cache_read_tokens: 100 * rounds, total_tokens: n + 5 * rounds });
+const result = (n, rounds) => ({ event: "result", result: { conversation_id: "conv-agy", status: "SUCCESS",
+  duration_seconds: 1.25, num_turns: 3, response: "OK", usage: usage(n, rounds) } });
+const step = (update) => JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", step_index: 4, ...update } });
+const resumed = process.argv.includes("--resume");
 console.error(JSON.stringify(result(999)));
+console.error(step({ state: "DONE", step_index: 99, usage: usage(999) }));
 console.log(JSON.stringify({ event: "init", conversation_id: "conv-agy" }));
-console.log(JSON.stringify({ event: "step_update", step_update: { state: "DONE", usage: usage(999) } }));
-const final = JSON.stringify(result(process.argv.includes("--resume") ? 40 : 20));
+console.log(step({ state: "ACTIVE", text_delta: "OK" }));
+const done = step({ state: "DONE", duration_seconds: 0.25, usage: usage(resumed ? 30 : 20) });
+console.log(done);
+console.log(done);
+const final = JSON.stringify(result(resumed ? 50 : 20, resumed ? 2 : 1));
 console.log(final);
 process.stdout.write(final);
 `, { mode: 0o755 });
@@ -123,16 +129,20 @@ process.stdout.write(final);
   const r = await read(url(from, Date.now() + 100, "&agent=agy"));
   assert.equal(r.summary.records, 2);
   assert.equal(r.summary.legacyRecords, 0);
-  assert.equal(r.summary.tokens, 270);
+  assert.equal(r.summary.tokens, 260);
   assert.equal(r.summary.calls, null);
   assert.equal(r.summary.requests, null);
   assert.equal(r.summary.costUsd, null);
-  assert.deepEqual(r.logs.map((entry: { tokens: number }) => entry.tokens).sort((a: number, b: number) => a - b), [125, 145]);
+  assert.equal(r.summary.agyCacheRate, 200 / 250);
+  assert.deepEqual(r.logs.map((entry: { tokens: number }) => entry.tokens).sort((a: number, b: number) => a - b), [125, 135]);
   for (const entry of r.logs) {
-    assert.equal(entry.source, "agy.result");
+    assert.equal(entry.source, "agy.round");
     assert.equal(entry.agent, "agy");
     assert.equal(entry.status, "success");
-    assert.equal(entry.durationMs, 1250);
+    assert.ok(entry.firstTokenMs >= 0 && entry.durationMs >= entry.firstTokenMs);
+    assert.equal(entry.firstTokenBasis, "agy-round");
+    assert.equal(entry.speed, 20);
+    assert.equal(entry.speedBasis, "agy-steps");
     assert.equal(entry.model, null);
     assert.equal(entry.provider, null);
     assert.equal(entry.cacheWrite, null);

@@ -37,7 +37,7 @@ function trend(root, pts, key, bucket, style, width) {
     top = 13,
     bottom = 128,
     step = (right - left) / pts.length;
-  const max = key === "cacheRate" ? 1 : Math.max(0, ...pts.map((p) => p.value ?? 0)) || 1;
+  const max = metrics[key].ratio ? 1 : Math.max(0, ...pts.map((p) => p.value ?? 0)) || 1;
   const y = (n) => bottom - ((bottom - top) * n) / max;
   for (const v of [max, max / 2, 0]) {
     const at = y(v);
@@ -104,7 +104,7 @@ function trend(root, pts, key, bucket, style, width) {
   });
 }
 function heat(root, pts, key, width) {
-  const max = key === "cacheRate" ? 1 : Math.max(1, ...pts.map((p) => p.value ?? 0));
+  const max = metrics[key].ratio ? 1 : Math.max(1, ...pts.map((p) => p.value ?? 0));
   const step = (width - 45) / 53,
     cell = Math.min(16, step - 2),
     left = 33,

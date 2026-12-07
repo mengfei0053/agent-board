@@ -11,16 +11,20 @@ export type RunnerUsage = {
   costUsd: number | null;
   requests: number | null;
   model?: string;
+  modelSource?: "reported" | "configured";
   provider?: string;
-  source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn" | "agy.result";
+  source?: "pi.message_end" | "pi.session_child" | "claude.result" | "codex.turn" | "agy.result" | "agy.round";
   status?: "success" | "failed" | "aborted";
   /** Explicit failure diagnostic from the same final event; sanitized before storage. */
   errorMessage?: string;
   costSource?: "provider" | "pi-catalog" | "claude-cli";
   /** Whole response (Pi) or whole turn (Claude/Codex/AGY), never tool time used as TTFT. */
   durationMs?: number;
-  /** Board-observed first nonempty text delta, relative to this response's start. */
+  /** Board-observed first nonempty text delta, relative to the response or AGY round start. */
   firstTokenMs?: number;
+  /** Matched AGY output tokens and CLI duration from timed response steps only. */
+  agyTimedOutput?: number;
+  agyStepMs?: number;
 };
 
 export const usageColumns = [
@@ -43,6 +47,9 @@ export const usageColumns = [
   "duration_ms",
   "first_token_ms",
   "error_message",
+  "model_source",
+  "agy_timed_output",
+  "agy_step_ms",
 ] as const;
 
 /** Keep a short diagnostic, not stack traces, structured response bodies or common credentials. */

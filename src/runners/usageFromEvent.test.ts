@@ -67,8 +67,9 @@ describe("runner usage parsers", () => {
     }
   });
 
-  it("AGY records only the final round, including cache reads without adding thinking twice", () => {
-    const parse = createUsageParser("agy");
+  it("AGY uses final usage only as a fresh-round fallback, without adding thinking twice", () => {
+    let time = 100;
+    const parse = createUsageParser("agy", () => time);
     const usage = { input_tokens: 60, output_tokens: 24, thinking_tokens: 9, cache_read_tokens: 100, total_tokens: 84 };
     const event = { event: "result", result: {
       status: "SUCCESS", conversation_id: "same-thread", duration_seconds: 1.235, num_turns: 5,
@@ -77,20 +78,64 @@ describe("runner usage parsers", () => {
     assert.equal(parse({ event: "step_update", step_update: { state: "DONE", usage } }), undefined);
     assert.equal(parse({ event: "result", result: { status: "RUNNING", usage } }), undefined);
     assert.equal(parse({ event: "result", result: [] }), undefined);
-    assert.deepEqual(wire(parse(event)), { key: "agy:result", source: "agy.result", status: "success",
-      durationMs: 1235, input: 60, output: 24, cacheRead: 100, cacheWrite: null, total: 184,
+    time += 1300;
+    assert.deepEqual(wire(parse(event)), { key: "agy:round", source: "agy.round", status: "success",
+      durationMs: 1300, input: 60, output: 24, cacheRead: 100, cacheWrite: null, total: 184,
       requests: null, costUsd: null });
     assert.equal(parse(event), undefined);
-    assert.equal(createUsageParser("agy")(event)?.total, 184);
+    const resumed = createUsageParser("agy", () => time, { resumed: true, configuredModel: "task-model" })(event);
+    assert.equal(resumed?.total, null);
+    assert.equal(resumed?.model, "task-model");
+    assert.equal(resumed?.modelSource, "configured");
+    assert.equal(resumed?.provider, undefined);
+  });
+
+  it("AGY aggregates an invocation's unique response steps and measures visible first text", () => {
+    let time = 1000;
+    const parse = createUsageParser("agy", () => time, { resumed: true, configuredModel: "chosen" });
+    const step = (update: object) => parse({ event: "step_update", step_update: { step_type: "agent_response", ...update } });
+    const usage = { input_tokens: 30, output_tokens: 24, cache_read_tokens: 100, thinking_tokens: 5 };
+    time = 1100;
+    assert.equal(step({ state: "ACTIVE", step_index: 18, text_delta: " " }), undefined);
+    assert.equal(step({ state: "ACTIVE", step_type: "tool", text_delta: "tool output" }), undefined);
+    time = 1400;
+    assert.equal(step({ state: "ACTIVE", step_index: 18, text_delta: "public text" }), undefined);
+    const done = { state: "DONE", step_index: 18, duration_seconds: 2.5, usage };
+    step(done);
+    step(done);
+    step({ ...done, step_index: 19, duration_seconds: undefined });
+    time = 6000;
+    const row = parse({ event: "result", result: { status: "SUCCESS", model: "served", provider: "upstream", usage: {
+      input_tokens: 10000, output_tokens: 10000, cache_read_tokens: 10000,
+    } } });
+    assert.deepEqual(wire(row), { key: "agy:round", source: "agy.round", status: "success", durationMs: 5000,
+      firstTokenMs: 400, agyTimedOutput: 24, agyStepMs: 2500, model: "served", modelSource: "reported", provider: "upstream",
+      input: 60, output: 48, cacheRead: 200, cacheWrite: null, total: 308, requests: null, costUsd: null });
+  });
+
+  it("AGY does not attribute mixed steps to a configured model or guess missing cache counts", () => {
+    const parse = createUsageParser("agy", () => 0, { configuredModel: "chosen" });
+    for (const model of ["served-a", "served-b"]) parse({ event: "step_update", step_update: {
+      step_type: "agent_response", state: "DONE", step_index: model === "served-a" ? 0 : 1,
+      model, provider: model, usage: { input_tokens: 12, output_tokens: 3 },
+    } });
+    const row = parse({ event: "result", result: { status: "SUCCESS" } });
+    assert.equal(row?.model, undefined);
+    assert.equal(row?.provider, undefined);
+    assert.equal(row?.cacheRead, null);
+    assert.equal(row?.total, null);
+    assert.equal(row?.output, 6);
+    assert.equal(row?.firstTokenMs, undefined);
+    assert.equal(row?.agyStepMs, undefined);
   });
 
   it("AGY preserves failed or aborted rounds without guessing missing token fields", () => {
-    const parse = (status: string, usage: object) => createUsageParser("agy")({ event: "result", result: {
+    const parse = (status: string, usage: object) => createUsageParser("agy", () => 0)({ event: "result", result: {
       status, usage, duration_seconds: -1, error: " Upstream timed out ", response: "not an error diagnostic",
     } });
     const zero = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, total_tokens: 0 };
     const failed = parse("ERROR", zero);
-    assert.deepEqual(wire(failed), { key: "agy:result", source: "agy.result", status: "failed",
+    assert.deepEqual(wire(failed), { key: "agy:round", source: "agy.round", status: "failed", durationMs: 0,
       errorMessage: "Upstream timed out", input: null, output: null, cacheRead: null, cacheWrite: null,
       total: null, requests: null, costUsd: null });
     for (const status of ["CANCELED", "INTERRUPTED"]) {

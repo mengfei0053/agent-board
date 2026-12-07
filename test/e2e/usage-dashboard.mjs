@@ -324,8 +324,30 @@ try {
   await page.click("#tab-logs");
   await page.click("#table tbody tr:first-child .u-link");
   await page.waitForSelector("#detail[open]");
-  assert.match(await txt("#detail-body"), /AGY · result（轮次）/);
+  assert.match(await txt("#detail-body"), /旧版 AGY · result（轮次）/);
   assert.match(await txt(".u-detail-error"), /轮次失败\s+错误信息：Upstream timed out/);
+  await page.keyboard.press("Escape");
+  recordUsage("fixture-agy-steps", "agy", {
+    key: "agy:round", source: "agy.round", status: "success", model: "configured-agy", modelSource: "configured",
+    input: 50, output: 180, cacheRead: 150, cacheWrite: null, total: 380, costUsd: null, requests: null,
+    durationMs: 4000, firstTokenMs: 1200, agyTimedOutput: 180, agyStepMs: 900,
+  });
+  await page.click("#sync");
+  await done(2);
+  assert.match(await txt("#card-agyCacheRate"), /75%/);
+  assert.match(await txt("#card-cacheRate"), /—/);
+  await page.click("#table tbody tr:first-child .u-link");
+  await page.waitForSelector("#detail[open]");
+  assert.match(await txt("#detail-body"), /未上报（Antigravity CLI）/);
+  assert.match(await txt("#detail-body"), /configured-agy（任务指定）/);
+  assert.match(await txt("#detail-body"), /1\.2 s（轮次首字）/);
+  assert.match(await txt("#detail-body"), /≈ 200 tok\/s（步骤估算）/);
+  await page.keyboard.press("Escape");
+  await page.click("#tab-models");
+  assert.match(await txt("#table tbody"), /AGY 未上报实际模型/);
+  await clickText("#table tbody .u-link", "AGY 未上报实际模型");
+  await done(1);
+  assert.equal(await page.$eval("#model", (n) => n.value), "?agy");
   assert.deepEqual(pageErrors, []);
   console.log(
     "PASS real Chrome · 3 tables, counts, sorting, page/detail, filters, pricing, charts, partial/empty/error/loading, light/390px dark; geometry",
