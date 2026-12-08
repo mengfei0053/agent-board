@@ -35,7 +35,7 @@ describe("workspace MCP validation", () => {
 });
 
 describe("native MCP configuration", () => {
-  it("maps all six clients and removes private temporary configs after use", () => {
+  it("maps existing clients and removes private temporary configs after use", () => {
     const cwd = mkdtempSync(join(tmpdir(), "board-mcp-test-"));
     try {
       const codex = prepareWorkspaceMcp("codex", cwd, config);
@@ -66,6 +66,39 @@ describe("native MCP configuration", () => {
         assert.deepEqual(JSON.parse(readFileSync(join(cwd, path), "utf8")).mcpServers, {});
       }
     } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  it("gives each agy invocation a private MCP plugin without touching the project", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "board-mcp-test-"));
+    const first = prepareWorkspaceMcp("agy", cwd, config);
+    const second = prepareWorkspaceMcp("agy", cwd, '{"mcpServers":{"other":{"command":"node"}}}');
+    const [flag, root] = first.args;
+    const secondRoot = second.args[1];
+    const plugin = join(root, ".agents/plugins/board-ws");
+    const path = join(plugin, "mcp_config.json");
+    try {
+      assert.equal(flag, "--add-dir");
+      assert.notEqual(root, secondRoot);
+      assert.equal(statSync(root).mode & 0o777, 0o700);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      assert.equal(JSON.parse(readFileSync(join(plugin, "plugin.json"), "utf8")).name, "board-ws");
+      assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { mcpServers: {
+        remote: { serverUrl: "https://example.com/mcp", headers: { Authorization: "secret-marker" } },
+        local: { command: "node", args: ["server.js"], env: { API_KEY: "secret-marker" } },
+      } });
+      assert.deepEqual(JSON.parse(readFileSync(join(secondRoot, ".agents/plugins/board-ws/mcp_config.json"), "utf8")), {
+        mcpServers: { other: { command: "node" } },
+      });
+      assert.equal(existsSync(join(cwd, ".agents")), false);
+      assert.deepEqual(prepareWorkspaceMcp("agy", cwd, '{"mcpServers":{}}').args, []);
+      first.cleanup();
+      assert.equal(existsSync(root), false);
+      assert.equal(existsSync(secondRoot), true);
+    } finally {
+      first.cleanup();
+      second.cleanup();
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("updates managed entries, preserves unrelated entries, and restores original collisions", () => {
@@ -106,9 +139,17 @@ describe("native MCP configuration", () => {
   it("passes config to a real child, cleans up on exit, and redacts Codex arguments", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "board-mcp-test-"));
     const script = join(cwd, "fake-cli");
-    writeFileSync(script, '#!/usr/bin/env node\nconsole.log(JSON.stringify({argv:process.argv.slice(2)}));\n', { mode: 0o700 });
+    writeFileSync(script, `#!${process.execPath}
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const argv = process.argv.slice(2);
+const mcpServers = argv[0] === '--add-dir'
+  ? Object.keys(JSON.parse(readFileSync(join(argv[1], '.agents/plugins/board-ws/mcp_config.json'), 'utf8')).mcpServers)
+  : undefined;
+console.log(JSON.stringify({ argv, mcpServers, cwd: process.cwd() }));
+`, { mode: 0o700 });
     try {
-      for (const kind of ["claude", "pi", "codex", "agent", "devin", "kimi"] as const) {
+      for (const kind of ["claude", "pi", "codex", "agent", "devin", "kimi", "agy"] as const) {
         const logs: string[] = [];
         const handle = spawnLogged(script, ["resume", "session-id", "next prompt"], cwd, {
           onStatus() {}, onLog: (line) => logs.push(line),
@@ -118,6 +159,12 @@ describe("native MCP configuration", () => {
         assert.deepEqual(child.argv.slice(-3), ["resume", "session-id", "next prompt"]);
         if (kind === "claude" || kind === "pi") {
           assert.equal(child.argv[0], "--mcp-config");
+          assert.equal(existsSync(child.argv[1]), false);
+        }
+        if (kind === "agy") {
+          assert.equal(child.argv[0], "--add-dir");
+          assert.deepEqual(child.mcpServers, ["remote", "local"]);
+          assert.equal(child.cwd, cwd);
           assert.equal(existsSync(child.argv[1]), false);
         }
         const spawn = logs.map((line) => JSON.parse(line)).find((line) => line.type === "spawn");

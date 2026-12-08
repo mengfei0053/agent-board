@@ -152,6 +152,7 @@ export type CreateTaskInput = {
   cwd?: string;
   prompt: string;
   model?: string;
+  /** Omit to use the board's agent default, or pass an empty string to leave it unset. */
   thinkingEffort?: string;
   attachments?: TaskAttachment[];
   /**

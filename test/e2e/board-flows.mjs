@@ -454,10 +454,10 @@ async function main() {
         page.$$eval("#create-thinking-effort option", (els) => els.map((el) => el.value));
       await selectWorkspace(page, "ws_default");
 
-      // Open New Draft: loads pi models from database, does not show efforts in model dropdown, and defaults thinking effort to medium
+      // Without a saved preference, the board leaves effort unset.
       await page.click("#btn-new");
       await page.waitForSelector("#create-modal:not(.hidden)");
-      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "medium");
+      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "");
       await page.click("#create-model");
       await page.waitForSelector("#create-model-dropdown:not(.hidden)");
       assert.deepEqual(await dropdownModels(), [
@@ -475,14 +475,14 @@ async function main() {
       assert.deepEqual(await dropdownModels(), ["wb/cn:glm-5.3"]);
       await page.click('#create-model-dropdown .model-option[data-value="wb/cn:glm-5.3"]');
       assert.equal(await page.$eval("#create-model", (el) => el.value), "wb/cn:glm-5.3");
-      assert.deepEqual(await effortOptions(), ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "medium");
+      assert.deepEqual(await effortOptions(), ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "");
 
-      // Switching Agent updates model list and thinking effort options, keeping a default value
+      // Switching Agent updates the options without forcing a concrete effort.
       await page.select('#create-form select[name="kind"]', "claude");
       assert.equal(await page.$eval("#create-model", (el) => el.value), "");
-      assert.deepEqual(await effortOptions(), ["low", "medium", "high", "xhigh", "max"]);
-      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "medium");
+      assert.deepEqual(await effortOptions(), ["", "low", "medium", "high", "xhigh", "max"]);
+      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "");
       await page.click("#create-model");
       assert.deepEqual(await dropdownModels(), ["sonnet", "opus", "haiku"]);
 
@@ -522,24 +522,28 @@ async function main() {
       assert.equal(createdDraft?.thinkingEffort, "high");
       await closeDetailIfOpen(page);
 
-      // New Todo also uses the database model picker and defaults thinking effort
+      // Clearing the effort survives a model change and is sent explicitly.
       await page.click("#btn-new-todo");
       await page.waitForSelector("#create-modal:not(.hidden)");
       await page.select('#create-form select[name="kind"]', "codex");
-      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "medium");
+      await page.select("#create-thinking-effort", "high");
+      await page.select("#create-thinking-effort", "");
       await page.click("#create-model");
       assert.deepEqual(await dropdownModels(), ["gpt-6.1-terra", "gpt-6.1-sol"]);
       await page.click('#create-model-dropdown .model-option[data-value="gpt-6.1-terra"]');
+      assert.equal(await page.$eval("#create-thinking-effort", (el) => el.value), "");
       await page.type('input[name="title"]', "数据库模型Todo");
       await page.type("#create-prompt", "use db model in todo");
-      await Promise.all([
+      const [createRequest] = await Promise.all([
+        page.waitForRequest(req => req.url().endsWith("/api/tasks") && req.method() === "POST"),
         page.waitForSelector("#detail-modal:not(.hidden)"),
         page.click("#create-submit"),
       ]);
+      assert.equal(JSON.parse(createRequest.postData()).thinkingEffort, "");
       const createdTodo = [...state.tasks.values()].find((t) => t.title === "数据库模型Todo");
       assert.equal(createdTodo?.kind, "codex");
       assert.equal(createdTodo?.model, "gpt-6.1-terra");
-      assert.equal(createdTodo?.thinkingEffort, "medium");
+      assert.equal(createdTodo?.thinkingEffort, undefined);
       assert.equal(createdTodo?.status, "queued");
 
       await page.type("#continue-prompt", "/");

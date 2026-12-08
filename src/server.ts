@@ -519,7 +519,7 @@ app.post("/api/tasks", async (c) => {
     const thinkingEffort =
       body.thinkingEffort == null
         ? undefined
-        : requireString(body, "thinkingEffort", { max: 32 }).trim() || undefined;
+        : requireString(body, "thinkingEffort", { max: 32 }).trim();
     const start = parseStrictBool(body.start, "start") === true;
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";

@@ -486,6 +486,40 @@ printf 'gemini-refreshed\\tGemini Refreshed\\n'
     assert.equal((await app.request(`/api/tasks/${draft.id}`)).status, 404);
   });
 
+  it("distinguishes an omitted effort from explicitly clearing it on create and continue", async () => {
+    const workspaceId = (await jsonOf(await app.request("/api/workspaces"))).defaultWorkspaceId;
+    const request = (url: string, body: object, method = "POST") => app.request(url, {
+      method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal((await request("/api/settings", {
+      agentDefaults: { agy: { thinkingEffort: "xhigh" } },
+    }, "PUT")).status, 200);
+    const base = { kind: "agy", workspaceId, prompt: "Check the board", model: "gemini-4-neon-xhigh" };
+    const unsetRes = await request("/api/tasks", { ...base, thinkingEffort: "" });
+    assert.equal(unsetRes.status, 201);
+    const { task: unset } = await jsonOf(unsetRes);
+    assert.equal(unset.thinkingEffort, undefined);
+    assert.equal((await request(`/api/tasks/${unset.id}/start`, {})).status, 200);
+    assert.equal((await waitSettled(unset.id)).thinkingEffort, undefined);
+    assert.equal(runnerCalls.at(-1)?.thinkingEffort, undefined);
+
+    const defaultRes = await request("/api/tasks", { ...base, start: true });
+    assert.equal(defaultRes.status, 201);
+    const { task } = await jsonOf(defaultRes);
+    assert.equal((await waitSettled(task.id)).thinkingEffort, "xhigh");
+    const resume = `/api/tasks/${task.id}/continue`;
+    assert.equal((await request(resume, {})).status, 200);
+    assert.equal((await waitSettled(task.id)).thinkingEffort, "xhigh");
+    assert.equal(runnerCalls.at(-1)?.thinkingEffort, "xhigh");
+
+    assert.equal((await request(resume, { thinkingEffort: "" })).status, 200);
+    const continued = await waitSettled(task.id);
+    assert.equal(continued.thinkingEffort, undefined);
+    assert.equal(continued.model, base.model);
+    assert.equal(continued.sessionId, runnerCalls.at(-1)?.sessionId);
+    assert.equal(runnerCalls.at(-1)?.thinkingEffort, undefined);
+  });
+
   it("I3 continue: workspace prefix on first start, skipped when session exists", async () => {
     const path = freshWorkspacePath();
     const createWs = await app.request("/api/workspaces", {

@@ -95,10 +95,22 @@ export function prepareWorkspaceMcp(kind: CliCommandKey, cwd: string, raw?: stri
     }
     return result;
   }
-  if (kind !== "claude" && kind !== "pi") throw new Error(`Workspace MCP is not supported for ${kind}`);
   const dir = mkdtempSync(join(tmpdir(), "agent-board-mcp-"));
   result.cleanup = () => rmSync(dir, { recursive: true, force: true });
   try {
+    if (kind === "agy") {
+      // agy discovers plugins in added workspace roots. Keep its user config and cwd untouched.
+      // The plugin name becomes part of every tool name (agy limits those to 64 characters).
+      const name = "board-ws";
+      const plugin = join(dir, ".agents", "plugins", name);
+      const mcpServers = Object.fromEntries(Object.entries(servers).map(([key, { url, ...server }]) => [
+        key, url ? { ...server, serverUrl: url } : server,
+      ]));
+      writeObject(join(plugin, "plugin.json"), { name, version: "1.0.0" });
+      writeObject(join(plugin, "mcp_config.json"), { mcpServers });
+      result.args.push("--add-dir", dir);
+      return result;
+    }
     const nativeServers = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name,
       kind === "claude" ? { ...server, type: server.url ? "http" : "stdio" } : server,
     ]));

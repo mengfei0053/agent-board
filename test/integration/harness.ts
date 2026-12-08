@@ -16,6 +16,7 @@ import type { Task } from "../../src/types.js";
 export type RunnerCall = {
   prompt: string;
   model?: string;
+  thinkingEffort?: string;
   kind: Task["kind"];
   cwd: string;
   continuePrompt?: string;
@@ -137,6 +138,7 @@ function makeFakeRunner(): Runner {
       runnerCalls.push({
         prompt: task.prompt,
         model: task.model,
+        thinkingEffort: task.thinkingEffort,
         kind: task.kind,
         cwd: task.cwd,
         continuePrompt: opts?.continuePrompt,

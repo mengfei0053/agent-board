@@ -23,6 +23,9 @@ test("agy task arguments skip permission prompts and resume only the requested c
   assert.deepEqual(buildAgyArgs({ prompt: "original", sessionId: "known", model: "gemini", thinkingEffort: "high" }, {
     continuePrompt: "  next step  ",
   }), [...defaults, "--resume", "known", "--model", "gemini", "--effort", "high", "--print=next step"]);
+  assert.deepEqual(buildAgyArgs({ prompt: "original", sessionId: "known", model: "gemini-4-neon-xhigh" }, {
+    continuePrompt: "next step",
+  }), [...defaults, "--resume", "known", "--model", "gemini-4-neon-xhigh", "--print=next step"]);
   const fresh = buildAgyArgs({ prompt: "original" }, { continuePrompt: "next step" });
   assert.deepEqual(fresh.slice(0, -1), defaults);
   assert.match(fresh.at(-1) ?? "", /^--print=original[\s\S]*next step$/);

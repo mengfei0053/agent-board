@@ -277,7 +277,7 @@ function renderEffortOptionsHtml(agentKind, modelName, selectedEffort) {
   const efforts = getEffortsForAgentModel(agentKind, modelName);
   const current = String(selectedEffort || "").trim();
   const validCurrent = current && (!efforts.length || efforts.includes(current)) ? current : "";
-  const defaultOpt = `<option value=""${!validCurrent ? " selected" : ""}>默认（自动）</option>`;
+  const defaultOpt = `<option value=""${!validCurrent ? " selected" : ""}>不指定（使用 CLI 默认）</option>`;
   const items = efforts.map(
     (effort) => `<option value="${escapeHtml(effort)}"${effort === validCurrent ? " selected" : ""}>${escapeHtml(effort)}</option>`,
   );
@@ -333,7 +333,7 @@ function renderAgentDefaultsBlock(kind) {
         <label class="settings-row">
           <span class="settings-label">
             <strong>默认思考强度</strong>
-            <span class="muted settings-default">留空则使用默认强度</span>
+            <span class="muted settings-default">留空则不预设思考强度</span>
           </span>
           <select
             name="default-effort-${escapeHtml(agentKind)}"

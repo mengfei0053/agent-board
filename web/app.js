@@ -104,6 +104,8 @@ const workspaces = new Map();
 /** @type {Set<string>} */
 const selected = new Set();
 let selectedId = null;
+// undefined follows the task's current effort; "" explicitly clears it.
+let continuePreferredEffort;
 let detailGeneration = 0;
 /** @type {string|null} */
 let selectedWorkspaceId = localStorage.getItem("agent-board.workspaceId") || null;
@@ -299,23 +301,14 @@ function getSupportedEffortsForSelection(kind, modelName) {
   return DEFAULT_EFFORTS_BY_KIND[k] || DEFAULT_EFFORTS_BY_KIND.claude;
 }
 
-function pickDefaultThinkingEffort(efforts, preferred = "") {
-  if (!Array.isArray(efforts) || !efforts.length) return "medium";
-  if (preferred && efforts.includes(preferred)) return preferred;
-  if (efforts.includes("medium")) return "medium";
-  if (efforts.includes("high")) return "high";
-  const nonOff = efforts.find((e) => e !== "off" && e !== "none");
-  return nonOff || efforts[0];
-}
-
-function syncThinkingEffortSelect(selectEl, kind, modelName, preferredEffort = "") {
+function syncThinkingEffortSelect(selectEl, kind, modelName, preferredEffort) {
   if (!selectEl) return;
   const efforts = getSupportedEffortsForSelection(kind, modelName);
-  const chosen = pickDefaultThinkingEffort(efforts, preferredEffort);
   selectEl.replaceChildren(
-    ...efforts.map((effort) => new Option(effort, effort, effort === chosen, effort === chosen)),
+    new Option("不指定（使用 CLI 默认）", ""),
+    ...efforts.map((effort) => new Option(effort, effort)),
   );
-  selectEl.value = chosen;
+  selectEl.value = efforts.includes(preferredEffort) ? preferredEffort : "";
 }
 
 function createSearchableModelPicker({
@@ -614,10 +607,10 @@ function getAgentDefaultForKind(kind) {
   };
 }
 
-function syncCreateThinkingEffort(preferredEffort = createPreferredEffort || createThinkingEffortSelect?.value || "") {
+function syncCreateThinkingEffort() {
   const kind = createKindSelect?.value || "pi";
   const model = createModelPicker.getSelectedModel();
-  syncThinkingEffortSelect(createThinkingEffortSelect, kind, model, preferredEffort);
+  syncThinkingEffortSelect(createThinkingEffortSelect, kind, model, createPreferredEffort);
 }
 
 function applyCreateAgentDefaults() {
@@ -633,10 +626,10 @@ function applyCreateAgentDefaults() {
   createPreferredEffort = def.thinkingEffort || "";
   createModelPicker.setValue(def.model);
   createModelPicker.syncWithKind();
-  syncCreateThinkingEffort(createPreferredEffort);
+  syncCreateThinkingEffort();
 }
 
-function syncContinueThinkingEffort(preferredEffort = continueThinkingEffort?.value || "") {
+function syncContinueThinkingEffort() {
   const task = tasks.get(selectedId);
   if (!task) return;
   const model = continueModelPicker.getSelectedModel() || task.model || "";
@@ -644,7 +637,7 @@ function syncContinueThinkingEffort(preferredEffort = continueThinkingEffort?.va
     continueThinkingEffort,
     task.kind,
     model,
-    preferredEffort || task.thinkingEffort || "",
+    continuePreferredEffort ?? task.thinkingEffort ?? "",
   );
 }
 
@@ -1550,10 +1543,8 @@ function clearCreatePrompt() {
 function clearContinuePrompt() {
   if (continuePrompt) continuePrompt.value = "";
   continueModelPicker.clear();
-  const task = tasks.get(selectedId);
-  if (task) {
-    syncContinueThinkingEffort(task.thinkingEffort || "");
-  }
+  continuePreferredEffort = undefined;
+  syncContinueThinkingEffort();
   if (continueError) {
     continueError.hidden = true;
     continueError.textContent = "";
@@ -2626,7 +2617,7 @@ function paintDetail(task) {
       ? "请先停止任务，再选择下一轮模型。"
       : `仅切换 ${agentLabel(task.kind)} 内兼容的模型，保留原会话历史；不更换执行器、不新建会话。上下文窗口和自动压缩仍受 CLI 限制。`;
   continueModelPicker.syncWithKind();
-  syncContinueThinkingEffort(continueThinkingEffort?.value || task.thinkingEffort || "");
+  syncContinueThinkingEffort();
   continueHint.textContent = task.status === "draft"
     ? ""
     : showContinue
@@ -2728,7 +2719,10 @@ createModelInput?.addEventListener("input", () => {
 });
 createThinkingEffortSelect?.addEventListener("change", () => {
   createDefaultsPristine = false;
-  createPreferredEffort = createThinkingEffortSelect.value || "";
+  createPreferredEffort = createThinkingEffortSelect.value;
+});
+continueThinkingEffort?.addEventListener("change", () => {
+  continuePreferredEffort = continueThinkingEffort.value;
 });
 applyCreateAgentDefaults();
 document.getElementById("create-close").onclick = closeCreate;
@@ -2875,13 +2869,12 @@ async function submitCreateTask() {
     createUseWorktree.checked
   );
   const selectedCreateModel = createModelPicker.commitOrRevert();
-  const selectedThinkingEffort = createThinkingEffortSelect?.value?.trim() || undefined;
   const body = {
     kind: fd.get("kind"),
     title: fd.get("title") || undefined,
     workspaceId: selectedWorkspaceId,
     model: local ? selectedCreateModel || undefined : undefined,
-    thinkingEffort: local ? selectedThinkingEffort : undefined,
+    thinkingEffort: local ? createThinkingEffortSelect.value : undefined,
     prompt: fd.get("prompt"),
     start: createMode === "todo",
     attachments: local && pendingAttachments.length ? pendingAttachments : undefined,
@@ -2995,7 +2988,7 @@ function showContinueError(id, err) {
 function continueOptions() {
   return {
     model: continueModel.disabled ? undefined : continueModelPicker.commitOrRevert() || undefined,
-    thinkingEffort: continueThinkingEffort?.disabled ? undefined : continueThinkingEffort?.value || undefined,
+    thinkingEffort: continueThinkingEffort?.disabled ? undefined : continueThinkingEffort?.value,
   };
 }
 

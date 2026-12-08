@@ -51,7 +51,7 @@
 
 会识别 `PI_CODING_AGENT_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`KIMI_CODE_HOME`、`XDG_CONFIG_HOME`（Windows Devin 使用 `APPDATA`）。管理清单保存在当前所选数据库的 `meta.extensions`，Skill 主副本在 `DATA_DIR/extensions/skills/`。Agent 目录存在同名 Skill 时自动勾选；勾选直接覆盖对应 Agent 的同名目录，取消勾选直接删除该目录，不恢复旧版本。切换只作用于当前技能和目标 Agent；「重新同步」会按全部勾选状态覆盖分发。卸载会删除各 Agent 的同名技能，保留管理中心主副本，可以通过「导入本机 Skill → 管理中心（已卸载）」恢复。其他名称的技能保持原样。MCP 同名配置冲突会单独报告，修改前保留 `.agent-board.bak`，Codex TOML 会重新排版（原注释保留在备份中）。
 
-工作区 MCP 继续按原有规则覆盖全局设置；各工具的通用目录扫描、跨工具自动导入仍可能让未勾选的资源可见。删除技能链接不会删除链接指向的外部目录。Pi 需要支持 MCP 的版本或适配器，OAuth 需在各 CLI 分别登录。Docker 中的路径指容器文件系统，需要自行挂载相应配置与主副本目录。参考实现：[cc-switch MCP](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.1-mcp.md)、[Skills](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.3-skills.md)；Cursor / Devin 路径依据各自官方文档。
+工作区 MCP 通常覆盖全局同名设置；`agy` 例外，其工作区工具和用户级工具并存。各工具的通用目录扫描、跨工具自动导入仍可能让未勾选的资源可见。删除技能链接不会删除链接指向的外部目录。Pi 需要支持 MCP 的版本或适配器，OAuth 需在各 CLI 分别登录。Docker 中的路径指容器文件系统，需要自行挂载相应配置与主副本目录。参考实现：[cc-switch MCP](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.1-mcp.md)、[Skills](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.3-skills.md)；Cursor / Devin 路径依据各自官方文档。
 
 ## 发布变更日志
 
@@ -139,7 +139,9 @@ pnpm install && pnpm dev
 
 先以运行看板的用户登录 `agy`。在「设置 → Antigravity CLI (agy)」中，CLI 不在看板进程的 `PATH` 时填写其绝对路径（例如 `~/.local/bin/agy` 的展开路径）。将 `HTTP_PROXY` 和 `HTTPS_PROXY` 均设为可从看板进程访问的 HTTP 代理（例如本机 Mihomo 的 `http://127.0.0.1:7900`），保存后新启动和续跑的任务、模型列表刷新都会读取该配置。看板同时设置大小写环境变量，不需要用 `agy-proxy` 启动脚本。`NO_PROXY` 匹配的地址仍会绕过代理；如果用 Docker，容器的 `127.0.0.1` 不是宿主机。
 
-保存设置后，可在「设置 → Agent 运行环境」点击「更新模型列表」，无需重启看板。在新建任务时选择 Antigravity CLI。运行时可从任务日志的 `proxyEnvKeys` 确认哪些代理变量被注入，再在代理客户端核对出站规则（`DIRECT` 不走代理节点）。这属于显式代理，并非防止所有子进程直连的网络隔离。看板暂不管理 `agy` 的 MCP / Skills；配置了工作区 MCP 的任务暂不支持用 `agy` 执行。
+保存设置后，可在「设置 → Agent 运行环境」点击「更新模型列表」，无需重启看板。在新建任务时选择 Antigravity CLI。运行时可从任务日志的 `proxyEnvKeys` 确认哪些代理变量被注入，再在代理客户端核对出站规则（`DIRECT` 不走代理节点）。这属于显式代理，并非防止所有子进程直连的网络隔离。
+
+`agy` 支持「工作区设置 → 工作区 MCP」中的 stdio 和 HTTP 服务（已验证 `agy 1.5.25` 的插件加载）。启动或续跑时，看板通过 `--add-dir` 加载本轮的临时插件，进程结束后清理，不改项目文件或用户级配置。工作区工具带 `mcp_board-ws_` 前缀，与 `agy mcp` 管理的用户级服务并存，不覆盖同名服务。全局「MCP 与 Skills」分发暂不支持 `agy`。
 
 看板首次启动或续跑 `agy` 任务时，默认传入 `--dangerously-skip-permissions`。这会自动批准 `agy` 的所有工具权限请求，不仅是读取技能文件；请只在受信任的工作区运行受信任的任务。刷新模型列表不受此参数影响。
 

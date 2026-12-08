@@ -152,9 +152,9 @@
               <header class="settings-block-head">
                 <div class="settings-title-row">
                   <h2 id="ws-mcp-title">MCP</h2>
-                  <span class="settings-section-pill">覆盖全局同名配置</span>
+                  <span class="settings-section-pill">工作区配置</span>
                 </div>
-                <p class="settings-block-desc">填写 <code>mcpServers</code> JSON，保存后在各 Agent 下次新建或继续任务时加载。支持 command/args/env 和 url/headers；纯文本仅作为提示词说明。</p>
+                <p class="settings-block-desc">填写 <code>mcpServers</code> JSON，保存后在各 Agent 下次新建或继续任务时加载。支持 command/args/env 和 url/headers；纯文本仅作为提示词说明。Antigravity CLI (agy) 通过临时插件加载，与用户级服务并存。</p>
               </header>
               <textarea id="ws-mcp" name="mcp" rows="7" placeholder='{"mcpServers":{"example":{"command":"npx","args":["-y","…"]}}}' spellcheck="false"></textarea>
             </section>

@@ -628,7 +628,7 @@ export function createMockServer(state, extra) {
       }
       const prompt = queued?.prompt || body.prompt?.trim() || "请基于当前上下文继续完成任务";
       if (queued) t.followups = t.followups.filter((item) => item.id !== queued.id);
-      if (body.thinkingEffort) t.thinkingEffort = body.thinkingEffort;
+      if (body.thinkingEffort != null) t.thinkingEffort = body.thinkingEffort.trim() || undefined;
       const now = new Date().toISOString();
       const iter = (t.iteration || 1) + 1;
       Object.assign(t, {
@@ -803,6 +803,7 @@ export function makeTask(partial) {
     workspaceId: partial.workspaceId,
     prompt: partial.prompt || "hello",
     model: partial.model || "mock-model",
+    thinkingEffort: partial.thinkingEffort,
     iteration: partial.iteration || 1,
     status: partial.status || "draft",
     createdAt: partial.createdAt || now,

@@ -4,7 +4,7 @@ import {
 } from "./harness.mjs";
 
 const first = makeTask({
-  id: "switch-model", kind: "claude", status: "succeeded", model: "sonnet",
+  id: "switch-model", kind: "claude", status: "succeeded", model: "sonnet", thinkingEffort: "medium",
   sessionId: "original-session", prompt: "original task",
   outputs: [{ iteration: 1, text: "previous answer" }],
   prompts: [{ iteration: 1, prompt: "original task" }],
@@ -89,7 +89,7 @@ const server = createMockServer(state, async (req, res, url) => {
     }
     const task = state.tasks.get(url.pathname.split("/")[3]);
     task.model = lastBody.model || task.model;
-    task.thinkingEffort = lastBody.thinkingEffort || task.thinkingEffort;
+    if (lastBody.thinkingEffort !== undefined) task.thinkingEffort = lastBody.thinkingEffort || undefined;
     task.iteration += 1;
     task.prompts.push({ iteration: task.iteration, prompt: lastBody.prompt || "请基于当前上下文继续完成任务" });
     json(res, 200, { task });
@@ -176,11 +176,20 @@ try {
   assert.equal(await page.$eval("#continue-model", (el) => el.value), "");
   assert.equal(await page.$eval("#continue-prompt", (el) => el.value), "");
 
-  // Blank selection omits model rather than clearing the current one.
+  // Blank effort clears the previous round's value, even after a server repaint.
+  // Blank model still leaves the current model selected by the session.
+  assert.equal(await page.$eval("#continue-thinking-effort", (el) => el.value), "high");
+  await page.select("#continue-thinking-effort", "");
+  const refreshed = Object.assign(state.tasks.get(first.id), { title: "Refreshed task", updatedAt: new Date().toISOString() });
+  for (const stream of streams) stream.write(`event: task_upsert\ndata: ${JSON.stringify({ task: refreshed })}\n\n`);
+  await page.waitForFunction(() => document.getElementById("detail-title")?.textContent === "Refreshed task");
+  assert.equal(await page.$eval("#continue-thinking-effort", (el) => el.value), "");
   await page.click("#continue-btn");
   await page.waitForFunction(() => document.getElementById("detail-sub")?.textContent.includes("迭代 3"));
-  assert.equal("model" in lastBody, false);
+  assert.deepEqual(lastBody, { thinkingEffort: "" });
   assert.equal(state.tasks.get(first.id).model, "opus");
+  assert.equal(state.tasks.get(first.id).thinkingEffort, undefined);
+  assert.equal(await page.$eval("#continue-thinking-effort", (el) => el.value), "");
   await page.click("#detail-close");
 
   await open("no-session");
@@ -197,11 +206,11 @@ try {
   assert.equal(await page.$eval("#continue-row", (el) => el.hidden), false);
   assert.equal(await page.$eval("#continue-btn", (el) => el.disabled), false);
   assert.equal(await page.$eval("#continue-model", (el) => el.disabled), false);
-  assert.equal(await page.$eval("#continue-thinking-effort", (el) => el.value), "medium");
+  assert.equal(await page.$eval("#continue-thinking-effort", (el) => el.value), "");
   await page.click("#continue-btn");
   await page.waitForFunction(() => document.getElementById("detail-sub")?.textContent.includes("迭代 2"));
   assert.equal(state.tasks.get("archived-task").sessionId, "archived-session");
-  assert.deepEqual(lastBody, { thinkingEffort: "medium" });
+  assert.deepEqual(lastBody, { thinkingEffort: "" });
   assert.equal(state.tasks.get("archived-task").prompts[1].prompt, "请基于当前上下文继续完成任务");
   await page.click("#detail-close");
   const botOption = 'select[name="kind"] option[value="grok"]';

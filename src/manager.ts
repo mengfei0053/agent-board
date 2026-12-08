@@ -452,7 +452,7 @@ function resolveCreateModelAndEffort(input: CreateTaskInput): {
   const agentDefault = getAgentDefault(input.kind);
   return {
     model: input.model?.trim() || agentDefault.model || resolveDefaultModel(input.kind),
-    thinkingEffort: input.thinkingEffort?.trim() || agentDefault.thinkingEffort || undefined,
+    thinkingEffort: (input.thinkingEffort?.trim() ?? agentDefault.thinkingEffort) || undefined,
   };
 }
 
