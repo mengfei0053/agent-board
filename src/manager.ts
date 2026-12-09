@@ -24,7 +24,7 @@ import {
 } from "./store.js";
 import { publish } from "./bus.js";
 import { runners } from "./runners/index.js";
-import type { BoardLane, CreateTaskInput, SideJob, Task, TaskAttachment, TaskStatus, Workspace } from "./types.js";
+import type { AgentKind, BoardLane, CreateTaskInput, SideJob, Task, TaskAttachment, TaskStatus, Workspace } from "./types.js";
 import { resolveDefaultModel } from "./runners/resolveDefaultModel.js";
 import { getAgentDefault } from "./agentDefaults.js";
 import { applyWorkspaceToPrompt } from "./workspaceApply.js";
@@ -57,6 +57,7 @@ import {
 import { resolveAllowedDirectory } from "./paths.js";
 import { HttpError } from "./httpError.js";
 import { ArchivedReadonlyError } from "./taskErrors.js";
+import { buildHandoffPrompt } from "./taskHandoff.js";
 import {
   addOwnedWorktree,
   cleanupOwnedWorktree,
@@ -67,6 +68,19 @@ import {
 import { assertTextLimit, BOARD_FIELD_CHARS, MAX_MODEL_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS } from "./limits.js";
 
 const handles = new Map<string, RunnerHandle>();
+/** A stopped or terminal runner may still be exiting when another Agent takes over. */
+const exitingRunners = new Map<string, Promise<void>>();
+
+function trackRunnerExit(id: string, handle: RunnerHandle | undefined) {
+  if (!handle?.settled) return;
+  const previous = exitingRunners.get(id);
+  const exit = Promise.all([previous, handle.settled]).then(() => {
+    if (exitingRunners.get(id) === exit) exitingRunners.delete(id);
+  });
+  void exit.catch(() => {}); // A rejected exit is not confirmation that the runner quit.
+  exitingRunners.set(id, exit);
+}
+
 /** Guard manual starts/continues if an AGY interruption times out before exit. */
 const agyExiting = new Map<string, Promise<void>>();
 /** Serializes start/move/stop/continue for one task across awaits. */
@@ -263,6 +277,7 @@ function applyStatus(id: string, partial: Partial<Task>): Task {
   const next = patch(id, merged);
   if (terminal) {
     refreshOutputFromLogs(id);
+    trackRunnerExit(id, handles.get(id));
     handles.delete(id);
     bumpRun(id);
     cancelPendingPatch(id);
@@ -340,15 +355,15 @@ export function getTaskRuntimeDiagnostics(id: string): {
   return { task, runner, cliLogFile };
 }
 
-function spawnRunner(task: Task): Task {
+function spawnRunner(task: Task, prompt = task.prompt): Task {
   const id = task.id;
   const runner = runners[task.kind];
   const withUploads = appendAttachmentsToPrompt(
-    expandUploadUrlsInPrompt(task.prompt),
+    expandUploadUrlsInPrompt(prompt),
     task.attachments,
   );
   const wsSettings = getWorkspace(task.workspaceId)?.settings;
-  const runnerPrompt = task.kind === "grok" ? task.prompt : applyWorkspaceToPrompt(wsSettings, withUploads);
+  const runnerPrompt = task.kind === "grok" ? prompt : applyWorkspaceToPrompt(wsSettings, withUploads);
   if (runnerPrompt !== withUploads) {
     writeLog(
       id,
@@ -376,6 +391,7 @@ function spawnRunner(task: Task): Task {
     logFile: task.kind === "agy" ? agyCliLogPath(id) : undefined,
   });
   if (currentRunId(id) !== runId) {
+    trackRunnerExit(id, handle);
     try { handle.stop(); } catch { /* ignore */ }
     return getTask(id)!;
   }
@@ -444,7 +460,7 @@ function allocateTaskId(): string {
   return makeTaskId();
 }
 
-function resolveCreateModelAndEffort(input: CreateTaskInput): {
+function resolveCreateModelAndEffort(input: Pick<CreateTaskInput, "kind" | "model" | "thinkingEffort">): {
   model?: string;
   thinkingEffort?: string;
 } {
@@ -554,6 +570,7 @@ async function startTaskBody(id: string): Promise<Task> {
   beginFreshRun(id);
   const existing = handles.get(id);
   if (existing) {
+    trackRunnerExit(id, existing);
     try {
       existing.stop();
     } catch {
@@ -586,6 +603,75 @@ async function startTaskBody(id: string): Promise<Task> {
   }
   writeLog(id, JSON.stringify({ type: "start", from: t.status }));
   return spawnRunner(getTask(id)!);
+}
+
+export function handoffTask(id: string, kind: AgentKind, model: string | undefined, expectedIteration: number): Promise<Task> {
+  return withTaskLock(id, async () => {
+    const task = getTask(id);
+    if (!task) throw new Error("not found");
+    if (task.iteration !== expectedIteration) {
+      throw new HttpError(409, "任务轮次已变化，请重新打开转交弹框");
+    }
+    if (!isTerminalStatus(task.status) && task.status !== "archived") {
+      throw new HttpError(409, "请先停止或完成当前任务，再转交给其他 Agent");
+    }
+    if (kind === task.kind) throw new HttpError(400, "请选择其他 Agent");
+    if (kind === "grok") throw new HttpError(400, "托管 Grok Bot 无法沿用任务的本地工作目录和模型设置");
+    if (task.kind === "grok" && task.status !== "succeeded") {
+      throw new HttpError(409, "无法确认托管 Grok Bot 已结束远程执行，请在任务成功后转交");
+    }
+    if (model !== undefined) {
+      assertTextLimit(model, MAX_MODEL_CHARS, "model");
+      if (!model.trim()) throw new HttpError(400, "model required");
+      if (model.includes("\0")) throw new HttpError(400, "invalid model");
+    }
+    requireAgyProcessExited(id);
+    if (draining) throw new HttpError(503, "看板正在关闭，无法转交任务");
+    const exiting = exitingRunners.get(id);
+    if (exiting && !await waitForRunnerExit(exiting).catch(() => false)) {
+      throw new HttpError(409, "上一轮 Agent 进程尚未退出，请稍后重试");
+    }
+    if (draining) throw new HttpError(503, "看板正在关闭，无法转交任务");
+    if (!getTask(id)) throw new Error("not found");
+    resolveAllowedDirectory(task.cwd, "cwd");
+
+    flushPendingPatch(id);
+    const current = getTask(id)!;
+    const lines = readLogTail(id, 2500, 1_500_000);
+    const prompts = mergePromptTurns(current.prompts, extractPromptsByIteration(lines, current.prompt));
+    const outputs = mergeOutputTurns(
+      current.outputs ?? (current.output ? [{ iteration: current.iteration, text: current.output }] : []),
+      extractOutputsByIteration(lines, current.iteration),
+      current.iteration,
+    );
+    const context = buildHandoffPrompt({ ...current, prompts, outputs });
+    const iteration = current.iteration + 1;
+    const next = resolveCreateModelAndEffort({ kind, model });
+    const prompt = `转交：${current.kind} → ${kind}${next.model ? `（${next.model}）` : ""}，根据已有任务上下文继续。`;
+    beginFreshRun(id);
+    await patchDurable(id, {
+      kind,
+      ...next,
+      status: "queued",
+      sessionId: undefined,
+      iteration,
+      prompts: upsertPromptTurn(prompts, { iteration, prompt, at: now() }),
+      outputs,
+      error: undefined,
+      exitCode: undefined,
+      endedAt: undefined,
+      output: undefined,
+      summary: `转交给 ${kind}（第 ${iteration} 轮）`,
+      lastEvent: "handoff",
+      pid: undefined,
+    });
+    writeLog(id, JSON.stringify({ type: "continue", iteration, prompt, handoffFrom: current.kind, kind, model: next.model }));
+    try {
+      return spawnRunner(getTask(id)!, context);
+    } catch (err) {
+      return applyStatus(id, { status: "failed", error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 }
 
 export function continueTask(
@@ -638,6 +724,7 @@ async function continueTaskBody(
   beginFreshRun(id);
   const existing = handles.get(id);
   if (existing) {
+    trackRunnerExit(id, existing);
     try {
       existing.stop();
     } catch {
@@ -749,6 +836,7 @@ async function continueTaskBody(
     throw err;
   }
   if (currentRunId(id) !== runId) {
+    trackRunnerExit(id, handle);
     try { handle.stop(); } catch { /* ignore */ }
     return getTask(id)!;
   }
@@ -989,6 +1077,7 @@ async function stopTaskBody(id: string, processExited = false): Promise<Task> {
   bumpRun(id);
   cancelPendingPatch(id);
   const h = handles.get(id);
+  trackRunnerExit(id, h);
   handles.delete(id);
   try {
     if (!processExited) h?.stop();
@@ -1053,6 +1142,7 @@ async function moveTaskBody(id: string, lane: BoardLane): Promise<Task> {
     bumpRun(id);
     cancelPendingPatch(id);
     const h = handles.get(id);
+    trackRunnerExit(id, h);
     handles.delete(id);
     if (h || ACTIVE.includes(t.status)) {
       try {
@@ -1076,6 +1166,7 @@ async function moveTaskBody(id: string, lane: BoardLane): Promise<Task> {
     bumpRun(id);
     cancelPendingPatch(id);
     const h = handles.get(id);
+    trackRunnerExit(id, h);
     handles.delete(id);
     if (h || ACTIVE.includes(t.status)) {
       try {
@@ -1434,6 +1525,7 @@ export function clearHandlesForTests(): void {
   taskRunIds.clear();
   steeredOutputPrefix.clear();
   agyExiting.clear();
+  exitingRunners.clear();
   taskOpTail.clear();
   draining = false;
 }
@@ -1443,5 +1535,6 @@ setTasksDeletedListener((ids) => {
     cancelPendingPatch(id);
     taskRunIds.delete(id);
     steeredOutputPrefix.delete(id);
+    exitingRunners.delete(id);
   }
 });

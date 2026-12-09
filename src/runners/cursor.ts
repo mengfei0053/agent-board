@@ -190,15 +190,19 @@ export const cursorRunner: Runner = {
       }
     };
 
-    if (priorSessionId) {
-      launchSafe(undefined);
-    } else {
-      void ensureCursorChatId(hooks, () => stopped, createChatAbort.signal)
-        .then((id) => {
+    const prepare = async () => {
+      if (priorSessionId) {
+        launchSafe(undefined);
+      } else {
+        try {
+          const id = await ensureCursorChatId(hooks, () => stopped, createChatAbort.signal);
           if (!stopped) launchSafe(id);
-        })
-        .catch((err) => failLaunch(err));
-    }
+        } catch (err) {
+          failLaunch(err);
+        }
+      }
+    };
+    handle.settled = prepare().then(() => inner?.settled);
     return handle;
   },
 };

@@ -57,6 +57,14 @@ const startBtn = document.getElementById("start-btn");
 const stopBtn = document.getElementById("stop-btn");
 const deleteBtn = document.getElementById("delete-btn");
 const archiveBtn = document.getElementById("archive-btn");
+const handoffBtn = document.getElementById("detail-handoff-btn");
+const handoffDialog = document.getElementById("handoff-dialog");
+const handoffKind = document.getElementById("handoff-kind");
+const handoffModel = document.getElementById("handoff-model");
+const handoffSubmit = document.getElementById("handoff-submit");
+const handoffCancel = document.getElementById("handoff-cancel");
+const handoffError = document.getElementById("handoff-error");
+let handoffSource = null;
 const continueRow = document.getElementById("continue-row");
 const continueBtn = document.getElementById("continue-btn");
 const continuePrompt = document.getElementById("continue-prompt");
@@ -662,6 +670,14 @@ const continueModelPicker = createSearchableModelPicker({
   onChange: () => syncContinueThinkingEffort(),
 });
 
+const handoffModelPicker = createSearchableModelPicker({
+  inputEl: handoffModel,
+  dropdownEl: document.getElementById("handoff-model-dropdown"),
+  clearBtn: document.getElementById("handoff-model-clear"),
+  getKind: () => handoffKind.value,
+  emptyLabel: "使用接手 Agent 的默认模型",
+});
+
 function loadAgentModels(force = false) {
   if (agentModelsLoaded && !force) return Promise.resolve();
   if (agentModelsLoad) return agentModelsLoad;
@@ -675,6 +691,7 @@ function loadAgentModels(force = false) {
     syncCreateThinkingEffort();
     continueModelPicker.syncWithKind();
     syncContinueThinkingEffort();
+    handoffModelPicker.syncWithKind();
   })().catch((err) => {
     console.warn("加载模型列表失败，将在下次打开时重试", err);
   }).finally(() => {
@@ -2056,6 +2073,7 @@ function acceptTaskSnapshot(task, atRequest = tasks.get(task.id)) {
 async function openDetail(id) {
   const generation = ++detailGeneration;
   const cached = tasks.get(id);
+  if (handoffDialog.open) handoffDialog.close();
   selectedId = id;
   selectedLogLines = [];
   selectedLogCount = 0;
@@ -2083,6 +2101,12 @@ async function openDetail(id) {
 
 function canContinue(task) {
   return agentEnabled(task.kind) && task.status !== "draft" && !taskIsActive(task);
+}
+
+function handoffBlockedReason(task) {
+  if (taskIsActive(task)) return "请先停止或完成当前任务，再转交给其他 Agent";
+  if (task.kind === "grok" && task.status !== "succeeded") return "无法确认托管 Grok Bot 已结束远程执行，请在任务成功后转交";
+  return "";
 }
 
 function metaItem(k, v, wide = false, opts = {}) {
@@ -2585,6 +2609,10 @@ function paintDetail(task) {
     logCount.textContent = selectedLogCount ? `（${selectedLogCount} 行）` : "";
   }
 
+  const handoffReason = handoffBlockedReason(task);
+  handoffBtn.hidden = task.status === "draft";
+  handoffBtn.disabled = Boolean(handoffReason) || pendingPromptActions.has(task.id);
+  handoffBtn.title = handoffReason;
   startBtn.hidden = task.status !== "draft" || !agentEnabled(task.kind);
   stopBtn.hidden = !["queued", "running", "blocked"].includes(task.status);
   deleteBtn.hidden = isUndeletable(task);
@@ -2686,6 +2714,7 @@ function closeDetail() {
   sidejobsViewerModal?.classList.add("hidden");
   closeLogViewer();
   closeMetaViewer();
+  if (handoffDialog.open) handoffDialog.close();
   detailModal.classList.add("hidden");
   selectedId = null;
   detailGeneration++;
@@ -2728,6 +2757,83 @@ applyCreateAgentDefaults();
 document.getElementById("create-close").onclick = closeCreate;
 document.getElementById("create-cancel").onclick = closeCreate;
 document.getElementById("detail-close").onclick = closeDetail;
+
+handoffBtn.addEventListener("click", () => {
+  const task = tasks.get(selectedId);
+  if (!task || handoffBtn.hidden || handoffBtn.disabled || handoffDialog.open) return;
+  handoffSource = { id: task.id, kind: task.kind, iteration: iterationOf(task) };
+  handoffKind.replaceChildren(
+    new Option("请选择接手 Agent", ""),
+    ...SUPPORTED_AGENT_KINDS.filter((kind) => kind !== task.kind && kind !== "grok")
+      .map((kind) => new Option(agentLabel(kind), kind)),
+  );
+  handoffError.hidden = true;
+  syncHandoffForm();
+  handoffDialog.showModal();
+  void loadAgentModels(true);
+});
+
+function syncHandoffForm() {
+  const busy = Boolean(handoffSource && pendingPromptActions.has(handoffSource.id));
+  handoffKind.disabled = busy;
+  handoffCancel.disabled = busy;
+  handoffModel.disabled = busy || !handoffKind.value;
+  handoffSubmit.disabled = busy || !handoffKind.value;
+  handoffSubmit.textContent = busy ? "转交中…" : "转交并继续";
+  handoffModelPicker.refreshUi();
+}
+
+handoffKind.addEventListener("change", () => {
+  handoffModelPicker.clear();
+  syncHandoffForm();
+});
+handoffCancel.addEventListener("click", () => handoffDialog.close());
+handoffDialog.addEventListener("cancel", (e) => {
+  if (handoffCancel.disabled) e.preventDefault();
+});
+document.getElementById("handoff-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const source = handoffSource;
+  const task = tasks.get(selectedId);
+  if (!source || task?.id !== source.id || handoffSubmit.disabled) return;
+  const showError = (text) => {
+    handoffError.textContent = text;
+    handoffError.hidden = false;
+  };
+  if (task.kind !== source.kind || iterationOf(task) !== source.iteration) {
+    showError("任务轮次已变化，请重新打开转交弹框");
+    return;
+  }
+  const reason = handoffBlockedReason(task);
+  if (reason) return showError(reason);
+  const model = handoffModelPicker.commitOrRevert();
+  const body = { kind: handoffKind.value, iteration: source.iteration, ...(model ? { model } : {}) };
+  pendingPromptActions.add(source.id);
+  handoffError.hidden = true;
+  syncHandoffForm();
+  paintDetail(task);
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(source.id)}/handoff`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.task?.id !== source.id) throw new Error(data.error || `任务转交失败 (${res.status})`);
+    acceptTaskSnapshot(data.task, task);
+    if (handoffSource === source && handoffDialog.open) {
+      clearContinuePrompt();
+      handoffDialog.close();
+    }
+    renderList();
+  } catch (err) {
+    if (handoffSource === source && handoffDialog.open) showError(err?.message || "任务转交失败，请重试");
+  } finally {
+    pendingPromptActions.delete(source.id);
+    if (handoffSource === source) syncHandoffForm();
+    if (selectedId === source.id && tasks.has(source.id)) paintDetail(tasks.get(source.id));
+  }
+});
 detailTitleEditBtn?.addEventListener("click", () => startDetailTitleEdit());
 detailTitleSaveBtn?.addEventListener("click", () => void saveDetailTitleEdit());
 detailTitleCancelBtn?.addEventListener("click", () => cancelDetailTitleEdit());
@@ -3224,7 +3330,7 @@ followupQueueEl?.addEventListener("click", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || handoffDialog.open) return;
   if (!document.getElementById("folder-modal")?.classList.contains("hidden")) return closeFolderModal();
   for (const m of [infoViewerModal, sidejobsViewerModal]) {
     if (!m.classList.contains("hidden")) return m.classList.add("hidden");

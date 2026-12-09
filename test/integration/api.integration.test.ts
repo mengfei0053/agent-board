@@ -103,6 +103,37 @@ describe("integration I1–I12", () => {
     assert.equal(getTask(task.id)?.iteration, 2);
   });
 
+  it("hands off the same task to a different Agent with board history and a fresh session", async () => {
+    const { defaultWorkspaceId: workspaceId } = await jsonOf(await app.request("/api/workspaces"));
+    const post = (path: string, body: unknown) => app.request(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const created = await post("/api/tasks", { kind: "pi", workspaceId, prompt: "original task", start: true });
+    assert.equal(created.status, 201);
+    const { task: { id } } = await jsonOf(created);
+    await waitSettled(id);
+    // Use a supported assistant event instead of the generic fake runner's agent_end envelope.
+    appendLog(id, JSON.stringify({ type: "message_end", message: { role: "assistant", content: "Existing progress" } }));
+    const original = await waitSettled(id);
+    assert.equal(original.outputs[0]?.text, "Existing progress");
+    const path = `/api/tasks/${id}/handoff`;
+    assert.equal((await post(path, { kind: "unknown", iteration: 1 })).status, 400);
+    assert.equal((await post(path, { kind: "claude" })).status, 400);
+    assert.equal((await post(path, { kind: "claude", iteration: 2 })).status, 409);
+    const response = await post(path, { kind: "claude", model: "opus", iteration: 1 });
+    assert.equal(response.status, 200);
+    const next = await waitSettled(id);
+    assert.equal(next.kind, "claude");
+    assert.equal(next.model, "opus");
+    assert.equal(next.cwd, original.cwd);
+    assert.equal(next.iteration, 2);
+    assert.equal(next.outputs[0].text, original.outputs[0].text);
+    assert.match(next.prompts[1].prompt, /pi → claude/);
+    assert.equal(runnerCalls.at(-1)?.sessionId, undefined);
+    assert.equal(runnerCalls.at(-1)?.continuePrompt, undefined);
+    assert.match(runnerCalls.at(-1)?.prompt || "", /original task[\s\S]*Existing progress/);
+  });
+
   it("model history is durable, survives task deletion, and backfills existing tasks", async () => {
     const workspaces = await jsonOf(await app.request("/api/workspaces"));
     const created = await app.request("/api/tasks", {

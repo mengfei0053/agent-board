@@ -35,6 +35,24 @@ describe("mergeBoardTask", () => {
     assert.equal(merged.boardSummary, false);
   });
 
+  it("clears the previous Agent's session and retains full history plus the new round", () => {
+    const prev = {
+      id: "t1", kind: "pi", sessionId: "old-session", output: "o".repeat(2500),
+      prompts: [{ iteration: 1, prompt: "p".repeat(2500) }],
+      outputs: [{ iteration: 1, text: "o".repeat(2500) }],
+    };
+    const merged = mergeBoardTask(prev, {
+      id: "t1", kind: "claude", status: "queued", iteration: 2, boardSummary: true,
+      promptTruncated: true, outputTruncated: true,
+      prompts: [{ iteration: 1, prompt: `${"p".repeat(2000)}…` }, { iteration: 2, prompt: "handoff" }],
+      outputs: [{ iteration: 1, text: `${"o".repeat(2000)}…` }],
+    });
+    assert.equal(merged.sessionId, undefined);
+    assert.equal(merged.output, undefined);
+    assert.deepEqual(merged.outputs, prev.outputs);
+    assert.deepEqual(merged.prompts, [...prev.prompts, { iteration: 2, prompt: "handoff" }]);
+  });
+
   it("clears endedAt/error/exitCode when a task restarts from terminal state", () => {
     const prev = {
       id: "t1",

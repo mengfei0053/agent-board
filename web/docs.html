@@ -169,6 +169,10 @@ npm start</code></pre>
         <pre><code>curl -sS -X POST http://127.0.0.1:8791/api/tasks/TASK_ID/continue \
   -H 'content-type: application/json' \
   -d '{ "prompt": "接着把测试也补上", "model": "目标模型" }'</code></pre>
+
+        <h3>转交其他 Agent（Web）</h3>
+        <p><code>POST /api/tasks/:id/handoff</code>，请求体为 <code>{ "kind": "claude", "model": "opus", "iteration": 2 }</code>。<code>iteration</code> 是转交前的任务轮次；省略 <code>model</code> 使用接手 Agent 的默认模型。成功返回 <code>{ task }</code>。</p>
+        <p>运行中的任务需先停止或等待结束。转交保留任务 ID、工作目录、附件、历史和待办，在新会话中传入原始需求和近期进度（过长时截断），不复制原 CLI 会话。托管 Grok Bot 不支持作为接手方。</p>
       </section>
 
       <section id="followups">

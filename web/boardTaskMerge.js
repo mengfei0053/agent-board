@@ -1,3 +1,13 @@
+function mergeClippedTurns(previous, incoming, field) {
+  const byIteration = new Map(previous?.map((turn) => [turn.iteration, turn]));
+  return incoming?.map((turn) => {
+    const full = byIteration.get(turn.iteration);
+    const clipped = turn[field];
+    return full && clipped.endsWith("…") && full[field].length >= clipped.length
+      && full[field].startsWith(clipped.slice(0, -1)) ? { ...turn, [field]: full[field] } : turn;
+  });
+}
+
 /**
  * SSE board payloads are clipped summaries. An open detail keeps the full
  * prompt/output until a non-summary task (GET /api/tasks/:id) replaces it.
@@ -9,9 +19,10 @@ export function mergeBoardTask(prev, incoming) {
     ...prev,
     ...incoming,
     prompt: incoming.promptTruncated ? prev.prompt : incoming.prompt,
-    output: incoming.outputTruncated ? prev.output : incoming.output,
-    outputs: incoming.outputTruncated ? prev.outputs : incoming.outputs,
-    prompts: incoming.promptTruncated ? prev.prompts : incoming.prompts,
+    output: incoming.outputTruncated && incoming.output?.endsWith("…")
+      && prev.output?.startsWith(incoming.output.slice(0, -1)) ? prev.output : incoming.output,
+    outputs: incoming.outputTruncated ? mergeClippedTurns(prev.outputs, incoming.outputs, "text") : incoming.outputs,
+    prompts: incoming.promptTruncated ? mergeClippedTurns(prev.prompts, incoming.prompts, "prompt") : incoming.prompts,
     status: incoming.status,
     summary: incoming.summary ?? prev.summary,
     lastEvent: incoming.lastEvent,
@@ -19,7 +30,7 @@ export function mergeBoardTask(prev, incoming) {
     endedAt: incoming.endedAt,
     error: incoming.error,
     exitCode: incoming.exitCode,
-    sessionId: incoming.sessionId ?? prev.sessionId,
+    sessionId: incoming.sessionId ?? (incoming.kind === prev.kind ? prev.sessionId : undefined),
     iteration: incoming.iteration ?? prev.iteration,
     boardSummary: false,
   };

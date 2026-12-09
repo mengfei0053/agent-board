@@ -19,6 +19,7 @@ import {
   dispatchFollowup,
   enqueueFollowup,
   getTaskRuntimeDiagnostics,
+  handoffTask,
   interruptAgyFollowup,
   moveTask,
   removeTasks,
@@ -671,6 +672,25 @@ app.post("/api/tasks/:id/continue", async (c) => {
     return c.json({ task });
   } catch (err) {
     return taskMutationError(c, err);
+  }
+});
+
+app.post("/api/tasks/:id/handoff", async (c) => {
+  try {
+    const body = await readJsonObject(c);
+    const kind = requireString(body, "kind", { required: true });
+    if (!(AGENT_KINDS as readonly string[]).includes(kind)) {
+      throw new HttpError(400, `kind must be ${AGENT_KINDS.join("|")}`);
+    }
+    const model = "model" in body ? requireString(body, "model", { required: true, max: MAX_MODEL_CHARS }) : undefined;
+    const { iteration } = body;
+    if (typeof iteration !== "number" || !Number.isSafeInteger(iteration) || iteration < 1) {
+      throw new HttpError(400, "iteration must be a positive integer");
+    }
+    const task = await handoffTask(c.req.param("id"), kind as AgentKind, model, iteration);
+    return c.json({ task });
+  } catch (err) {
+    return taskMutationError(c, err, 500);
   }
 });
 

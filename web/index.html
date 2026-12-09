@@ -245,7 +245,10 @@
           <p id="detail-title-error" class="error detail-title-error" hidden></p>
           <p class="muted" id="detail-sub"></p>
         </div>
-        <button type="button" class="icon-btn" id="detail-close" aria-label="关闭">×</button>
+        <div class="modal-head-actions detail-top-actions">
+          <button type="button" class="secondary" id="detail-handoff-btn" aria-haspopup="dialog" hidden>转交其他 Agent</button>
+          <button type="button" class="icon-btn" id="detail-close" aria-label="关闭">×</button>
+        </div>
       </div>
 
       <div class="detail-body">
@@ -327,6 +330,31 @@
       </div>
     </div>
   </div>
+
+  <dialog id="handoff-dialog" class="modal-card handoff-dialog" aria-labelledby="handoff-title">
+    <form id="handoff-form">
+      <div class="modal-head">
+        <h2 id="handoff-title">转交其他 Agent</h2>
+      </div>
+      <p class="create-hint">新 Agent 会在原工作目录开启新会话，读取原始需求、近期对话和任务进度后继续。任务历史和待办保留，不沿用原 CLI 会话。</p>
+      <label for="handoff-kind">接手 Agent
+        <select id="handoff-kind" required autofocus></select>
+      </label>
+      <label for="handoff-model">模型
+        <div class="model-select">
+          <input id="handoff-model" class="model-select-input" maxlength="200" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="handoff-model-dropdown" placeholder="使用接手 Agent 的默认模型" />
+          <button type="button" class="model-select-clear" id="handoff-model-clear" aria-label="清空模型" hidden>×</button>
+          <span class="model-select-caret" aria-hidden="true">▾</span>
+          <div id="handoff-model-dropdown" class="model-select-dropdown hidden" role="listbox"></div>
+        </div>
+      </label>
+      <p id="handoff-error" class="error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="secondary" id="handoff-cancel">取消</button>
+        <button type="submit" class="primary" id="handoff-submit">转交并继续</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="info-viewer-modal" class="modal modal-stack hidden" role="dialog" aria-modal="true">
     <div class="modal-card viewer-card">

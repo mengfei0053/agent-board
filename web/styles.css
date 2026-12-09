@@ -1251,6 +1251,10 @@ body.is-dragging .ws-item[draggable="true"] {
 }
 .modal-card.wide { width: min(920px, 100%); }
 
+.handoff-dialog { width: min(440px, calc(100vw - 32px)); }
+.handoff-dialog::backdrop { background: var(--modal-scrim); backdrop-filter: blur(4px); }
+.handoff-dialog .model-select-dropdown { position: static; margin-top: 4px; }
+
 .modal-head {
   display: flex;
   justify-content: space-between;
@@ -1581,6 +1585,8 @@ textarea { resize: vertical; min-height: 96px; }
   min-width: 0;
   flex: 1;
 }
+.detail-top-actions { flex: 0 0 auto; }
+#detail-handoff-btn { width: auto; white-space: nowrap; }
 .detail-title-row {
   display: flex;
   align-items: center;
