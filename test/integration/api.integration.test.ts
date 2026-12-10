@@ -449,6 +449,27 @@ printf 'gemini-refreshed\\tGemini Refreshed\\n'
     assert.equal((await app.request(`/api/workspaces/${workspace.id}`)).status, 404);
   });
 
+  it("persists Pi provider proxy rules and reloads redacted settings", async () => {
+    const response = await app.request("/api/settings", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ piProviderProxy: {
+        direct: { mode: "direct" },
+        remote: { mode: "custom", env: { HTTPS_PROXY: "http://user:proxy-secret@127.0.0.1:7890" } },
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const expected = { direct: { mode: "direct" }, remote: { mode: "custom", env: { HTTPS_PROXY: "http://proxy:***@127.0.0.1:7890" } } };
+    const saved = await jsonOf(response);
+    assert.deepEqual(saved.piProviderProxy, expected);
+    assert.equal(JSON.stringify(saved).includes("proxy-secret"), false);
+    const { rows } = await getPool().query<{ value: string }>("SELECT value FROM meta WHERE key = $1", ["pi_provider_proxy"]);
+    assert.match(rows[0]!.value, /proxy-secret/);
+    const { loadPiProviderProxy, loadPiProviderProxySettings } = await import("../../src/piProviderProxy.js");
+    loadPiProviderProxy(undefined);
+    await loadPiProviderProxySettings();
+    assert.deepEqual((await jsonOf(await app.request("/api/settings"))).piProviderProxy, expected);
+  });
+
   it("I2 task lifecycle draft → start → move → batch-delete (fake runner)", async () => {
     const path = freshWorkspacePath();
     const createWs = await app.request("/api/workspaces", {

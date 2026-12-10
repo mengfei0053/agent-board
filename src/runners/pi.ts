@@ -5,6 +5,8 @@ import { createUsageParser } from "./usageFromEvent.js";
 import type { Runner, RunnerHandle } from "./types.js";
 import { spawnLogged } from "./common.js";
 import { resolveCliCommand } from "../cliPaths.js";
+import { piProviderProxyForModel } from "../piProviderProxy.js";
+import { resolveDefaultModel } from "./resolveDefaultModel.js";
 import { mergeContinueWithoutSession } from "./promptForRun.js";
 
 /** pi rejects session ids that do not start/end with an alphanumeric character. */
@@ -110,9 +112,19 @@ function assistantError(message: PiMessageOutcome): string | undefined {
     : undefined;
 }
 
+function preparePiLaunch(task: PiArgInput & { cwd: string }, opts?: { continuePrompt?: string }) {
+  const isResume = Boolean(opts?.continuePrompt?.trim() && isValidPiSessionId(task.sessionId?.trim() || ""));
+  const model = task.model?.trim() || (!isResume ? resolveDefaultModel("pi", task.cwd) : undefined);
+  const proxy = piProviderProxyForModel(model);
+  const built = buildPiRpcArgs(proxy ? { ...task, model } : task, opts);
+  // Constrain Pi to this provider rather than allowing a same-named model on another provider.
+  if (proxy) built.args.push("--provider", proxy.provider);
+  return { built, proxyRule: proxy?.rule };
+}
+
 export const piRunner: Runner = {
   start(task, hooks, opts) {
-    const built = buildPiRpcArgs(task, opts);
+    const { built, proxyRule } = preparePiLaunch(task, opts);
     if (built.assignSession) hooks.onStatus({ sessionId: built.sessionId });
 
     const parseUsage = createUsageParser("pi");
@@ -144,6 +156,7 @@ export const piRunner: Runner = {
       },
     }, {
       cliKind: "pi",
+      piProxyRule: proxyRule,
       stdinPipe: true,
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => status,
@@ -212,7 +225,7 @@ export const piRunner: Runner = {
                     ? `${m.provider}/${m.id}`
                     : m.id
                   : undefined;
-              if (fullModel && !task.model) {
+              if (fullModel && fullModel !== task.model) {
                 task.model = fullModel;
                 h.onStatus({ model: fullModel });
               }

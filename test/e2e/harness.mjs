@@ -523,6 +523,7 @@ export function createMockServer(state, extra) {
           devin: {},
           codex: {},
         };
+        state.settings.piProviderProxy = {};
         state.settings.processEnv = {
           pi: {},
           claude: {},
@@ -552,6 +553,9 @@ export function createMockServer(state, extra) {
       }
       if (body.proxyEnv && typeof body.proxyEnv === "object") {
         state.settings.proxyEnv = body.proxyEnv;
+      }
+      if (body.piProviderProxy) {
+        state.settings.piProviderProxy = body.piProviderProxy;
       }
       if (body.processEnv && typeof body.processEnv === "object") {
         state.settings.processEnv = body.processEnv;

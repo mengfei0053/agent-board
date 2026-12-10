@@ -89,6 +89,19 @@ async function main() {
     });
     await page.select('select[data-default-effort="pi"]', "high");
 
+    const providers = await page.$$eval('#pi-provider-proxy-options option', (els) => els.map((el) => el.value));
+    assert.equal(providers.filter((id) => id === "wb").length, 1);
+    const addProvider = async (id) => {
+      await page.type("#pi-provider-proxy-id", id);
+      await page.click("#pi-provider-proxy-add");
+    };
+    await addProvider("wb");
+    await addProvider("internal");
+    const wbMode = '[data-pi-provider-row="wb"] [data-pi-provider-mode]';
+    const wbProxy = '[data-pi-provider-row="wb"] [data-pi-provider-env="HTTP_PROXY"]';
+    await page.select(wbMode, "custom");
+    await page.type(wbProxy, "http://127.0.0.1:7890");
+
     // also configure claude default model & effort
     await page.click('#agent-tab-claude');
     await page.waitForSelector('input[data-default-model="claude"]');
@@ -130,6 +143,10 @@ async function main() {
     assert.deepEqual(state.settings.agentDefaults.pi, { model: "wb/cn:glm-5.3", thinkingEffort: "high" });
     assert.deepEqual(state.settings.agentDefaults.claude, { model: "opus", thinkingEffort: "max" });
     assert.equal(state.settings.processEnv.pi.OPENAI_BASE_URL, "https://e2e.example/v1");
+    assert.deepEqual(state.settings.piProviderProxy, {
+      wb: { mode: "custom", env: { HTTP_PROXY: "http://127.0.0.1:7890" } },
+      internal: { mode: "direct" },
+    });
     assert.ok(state.settings.quickPrompts.some((q) => q.label === "复盘" && q.content.includes("复盘")));
 
     // reload and verify
@@ -143,6 +160,12 @@ async function main() {
     const piDefEffort = await page.$eval('select[data-default-effort="pi"]', (el) => el.value);
     assert.equal(piDefModel, "wb/cn:glm-5.3");
     assert.equal(piDefEffort, "high");
+    assert.equal(await page.$eval(wbProxy, (el) => el.value), "http://127.0.0.1:7890");
+    assert.equal(await page.$eval('[data-pi-provider-row="internal"] [data-pi-provider-mode]', (el) => el.value), "direct");
+    await page.select(wbMode, "inherit");
+    await page.click("#btn-save-settings");
+    await page.waitForFunction(() => document.getElementById("settings-status")?.textContent?.includes("已保存"));
+    assert.deepEqual(state.settings.piProviderProxy, { internal: { mode: "direct" } });
     const envKeys = await page.$$eval(
       '[data-process-env-list="pi"] [data-process-env-key]',
       (els) => els.map((e) => e.value),

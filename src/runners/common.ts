@@ -3,6 +3,7 @@ import { hasManagedCursorMcp } from "../extensionFiles.js";
 import { spawn } from "node:child_process";
 import { isBoardMetaLine } from "../extractOutput.js";
 import { childProcessEnv, lastInjectedProxyKeys } from "../proxyEnv.js";
+import { applyPiProxyToChild, type PiProviderProxyRule } from "../piProviderProxy.js";
 import type { CliCommandKey } from "../cliPaths.js";
 import type { RunnerHandle, RunnerHooks } from "./types.js";
 import type { TaskStatus } from "../types.js";
@@ -114,6 +115,7 @@ export function spawnLogged(
   opts: {
     /** Agent kind — selects per-kind proxy overrides. */
     cliKind: CliCommandKey;
+    piProxyRule?: PiProviderProxyRule;
     /** Open child stdin as a pipe so the runner can send RPC commands. */
     stdinPipe?: boolean;
     workspaceMcp?: string;
@@ -135,6 +137,8 @@ export function spawnLogged(
   let settledByWatchdog = false;
   let consecutive429 = 0;
   const env = childProcessEnv(opts.cliKind, { NO_COLOR: "1", FORCE_COLOR: "0" });
+  const providerProxy = opts.cliKind === "pi" ? opts.piProxyRule : undefined;
+  const proxyKeys = providerProxy ? applyPiProxyToChild(env, providerProxy) : lastInjectedProxyKeys;
   let cleanupMcp = () => {};
   let mcpArgCount = 0;
   const failSync = (err: unknown): RunnerHandle => {
@@ -225,8 +229,8 @@ export function spawnLogged(
       args: args.map((arg, index) => index < mcpArgCount && args[index - 1] === "-c" ? "[MCP config]" : previewArg(arg)),
       cwd,
       pid: child.pid,
-      ...(lastInjectedProxyKeys.length
-        ? { proxyEnvKeys: [...lastInjectedProxyKeys] }
+      ...(proxyKeys.length
+        ? { proxyEnvKeys: [...proxyKeys] }
         : {}),
     }),
   );

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { customProcessEnvForKind } from "../processEnv.js";
 import type { AgentKind } from "../types.js";
 
 
@@ -40,13 +41,21 @@ function readJson(path: string): any | null {
   }
 }
 
-export function resolveDefaultModel(kind: AgentKind): string | undefined {
+function readPiDefaultModel(cwd?: string): string | undefined {
+  const root = customProcessEnvForKind("pi").PI_CODING_AGENT_DIR || process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
+  const user = readJson(join(root, "settings.json"));
+  const project = cwd ? readJson(join(cwd, ".pi/settings.json")) : null;
+  const model = project?.defaultModel ?? user?.defaultModel ?? user?.model;
+  if (typeof model !== "string" || !model.trim()) return undefined;
+  const id = model.trim();
+  const provider = project?.defaultProvider ?? user?.defaultProvider;
+  const prefix = typeof provider === "string" ? provider.trim() : "";
+  return prefix && !id.toLowerCase().startsWith(`${prefix.toLowerCase()}/`) ? `${prefix}/${id}` : id;
+}
+
+export function resolveDefaultModel(kind: AgentKind, cwd?: string): string | undefined {
+  if (kind === "pi") return readPiDefaultModel(cwd);
   const home = homedir();
-  if (kind === "pi") {
-    const s = readJson(join(home, ".pi/agent/settings.json"));
-    const m = s?.defaultModel || s?.model;
-    if (typeof m === "string" && m.trim()) return m.trim();
-  }
   if (kind === "cursor") {
     const s = readJson(join(home, ".cursor/cli-config.json"));
     const m =

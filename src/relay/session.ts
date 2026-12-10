@@ -50,7 +50,7 @@ export class ConnectorSession {
   private readonly workspaceOps: WorkspaceIdempotency;
   private readonly steers: SuccessCache<SteerReceipt>;
   private readonly workspaceUpdates = new SuccessCache<PhoneWorkspaceCard>();
-  private readonly settingsPuts = new SuccessCache<SettingsDocument>();
+  private readonly settingsPuts = new SuccessCache<ReturnType<typeof phoneSettings>>();
   private readonly archives = new SuccessCache<{ taskId: string }>();
   private logWindowStart = 0;
   private logWindowCount = 0;
@@ -634,8 +634,8 @@ export class ConnectorSession {
   }
 }
 
-// Older relays reject the entire settings ACK if grokBot has a third field.
-function phoneSettings(settings: SettingsDocument): SettingsDocument {
+// Keep web-only Pi provider rules out of relay ACKs. Older relays also reject a third Grok field.
+function phoneSettings({ piProviderProxy: _webOnly, ...settings }: SettingsDocument): Omit<SettingsDocument, "piProviderProxy"> {
   if (!settings.grokBot) return settings;
   const { enabled, slug } = settings.grokBot;
   return { ...settings, grokBot: { enabled, slug } };

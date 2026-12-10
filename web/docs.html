@@ -261,6 +261,7 @@ npm start</code></pre>
       "pi": {"OPENAI_BASE_URL": "https://example.test/v1"}
     }
   }'</code></pre>
+        <p>Pi 另有 <code>piProviderProxy</code>，通过 Web 设置读写。例如 <code>{ "piProviderProxy": { "local": { "mode": "direct" }, "openai": { "mode": "custom", "env": { "HTTPS_PROXY": "http://127.0.0.1:7890" } } } }</code>。提交此字段会替换全部 Provider 规则；省略某个 Provider 即继承 Pi 的常规代理。使用带 Provider 的模型 <code>provider/model</code> 启动或续跑时生效，不修改已在运行的进程。代理凭据在响应中脱敏。</p>
         <p>全部恢复默认：<code>{ "clear": true }</code>（保留快捷输入）。持久化 <code>meta.cli_paths</code> / <code>meta.proxy_env</code> / <code>meta.process_env</code>（均 per-kind）；旧版全局扁平代理会在启动时复制到全部 kind。保存后对新 spawn 生效。子进程日志仅记录注入的代理键名，不写具体值。</p>
       </section>
 

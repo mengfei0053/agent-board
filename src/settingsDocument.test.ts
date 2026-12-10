@@ -6,6 +6,7 @@ import { _resetCliPathOverridesForTests } from "./cliPaths.js";
 import { _resetCodexSandboxForTests } from "./codexSandbox.js";
 import { childProcessEnv, _resetProxyEnvOverridesForTests } from "./proxyEnv.js";
 import { _resetProcessEnvOverridesForTests } from "./processEnv.js";
+import { loadPiProviderProxy, PI_PROVIDER_PROXY_META_KEY } from "./piProviderProxy.js";
 import { _resetQuickPromptsForTests } from "./quickPrompts.js";
 import {
   readSettingsDocument,
@@ -22,6 +23,7 @@ afterEach(() => {
   setSettingsMetaUpsertForTests(null);
   setSettingsModelCatalogForTests(null);
   _resetProxyEnvOverridesForTests({});
+  loadPiProviderProxy(undefined);
   _resetProcessEnvOverridesForTests({});
   _resetCliPathOverridesForTests({});
   _resetQuickPromptsForTests([]);
@@ -59,6 +61,24 @@ describe("settings document", () => {
     assert.deepEqual(JSON.parse(persisted!), { ...base, teamId: "321" });
     assert.deepEqual((await save({ teamId: "" })).grokBot, base);
     assert.deepEqual(JSON.parse(persisted!), base);
+  });
+
+  it("writes Pi provider rules atomically, preserves omitted rules and honors clear", async () => {
+    let persisted: string | undefined;
+    setSettingsMetaUpsertForTests(async (entries) => {
+      persisted = entries.find(([key]) => key === PI_PROVIDER_PROXY_META_KEY)?.[1] ?? persisted;
+    });
+    const saved = await writeSettingsDocument({
+      piProviderProxy: { remote: { mode: "custom", env: { HTTPS_PROXY: PROXY } }, local: { mode: "direct" } },
+    }, { allowClear: true });
+    assert.ok(persisted?.includes(SECRET));
+    assert.ok(!JSON.stringify(saved).includes(SECRET));
+    assert.deepEqual((await writeSettingsDocument({ quickPrompts: [] }, { allowClear: true })).piProviderProxy, saved.piProviderProxy);
+    setSettingsMetaUpsertForTests(async () => { throw new Error(PROXY); });
+    await assert.rejects(writeSettingsDocument({ piProviderProxy: {} }, { allowClear: true }), /settings write failed/);
+    assert.deepEqual((await readSettingsDocument()).piProviderProxy, saved.piProviderProxy);
+    setSettingsMetaUpsertForTests(async () => {});
+    assert.deepEqual((await writeSettingsDocument({ clear: true }, { allowClear: true })).piProviderProxy, {});
   });
 
   it("redacts a new proxy credential and keeps a *** placeholder", async () => {

@@ -28,6 +28,7 @@ import { HttpError, httpStatusOf } from "./httpError.js";
 import { MAX_MODEL_CHARS } from "./limits.js";
 import { MODEL_HISTORY_LIMIT, readModelHistory } from "./modelHistory.js";
 import { getProxyEnvSettings, planProxyEnvOverrides, applyProxyEnvMemory, PROXY_ENV_KEYS, type ProxyEnvKey } from "./proxyEnv.js";
+import { applyPiProviderProxy, getPiProviderProxySettings, PI_PROVIDER_PROXY_META_KEY, planPiProviderProxy } from "./piProviderProxy.js";
 import {
   applyProcessEnvMemory,
   getProcessEnvSettings,
@@ -204,6 +205,7 @@ async function readModelCatalogForSettings(): Promise<{
 export async function readSettingsDocument(): Promise<{
   cliPaths: Awaited<ReturnType<typeof getCliPathSettingsResolved>>["cliPaths"];
   proxyEnv: ReturnType<typeof getProxyEnvSettings>["proxyEnv"];
+  piProviderProxy: ReturnType<typeof getPiProviderProxySettings>;
   processEnv: ReturnType<typeof getProcessEnvSettings>["processEnv"];
   quickPrompts: ReturnType<typeof getQuickPromptSettings>["quickPrompts"];
   codexSandbox: boolean;
@@ -220,6 +222,7 @@ export async function readSettingsDocument(): Promise<{
   return {
     ...cliPaths,
     ...getProxyEnvSettings(),
+    piProviderProxy: getPiProviderProxySettings(),
     ...getProcessEnvSettings(),
     ...getQuickPromptSettings(),
     ...getCodexSandboxSettings(),
@@ -262,6 +265,7 @@ async function writeSettingsBody(
       await metaUpsert([
         ["cli_paths", "{}"],
         ["proxy_env", "{}"],
+        [PI_PROVIDER_PROXY_META_KEY, "{}"],
         ["process_env", "{}"],
         ["codex_sandbox", "true"],
         ["grok_bot", JSON.stringify({ enabled: false, slug: "" })],
@@ -272,6 +276,7 @@ async function writeSettingsBody(
     }
     applyCliPathMemory({});
     applyProxyEnvMemory({});
+    applyPiProviderProxy(new Map());
     applyProcessEnvMemory({});
     applyCodexSandboxMemory(true);
     applyGrokBotSettings();
@@ -281,12 +286,13 @@ async function writeSettingsBody(
 
   const hasCli = raw.cliPaths != null;
   const hasProxy = raw.proxyEnv != null;
+  const providerProxyPlan = "piProviderProxy" in raw ? planPiProviderProxy(raw.piProviderProxy) : undefined;
   const hasProcessEnv = raw.processEnv != null;
   const hasQuick = raw.quickPrompts != null;
   const hasCodexSandbox = raw.codexSandbox != null;
   const hasAgentDefaults = raw.agentDefaults != null;
   const grokBot = "grokBot" in raw ? parseGrokBotSettings(raw.grokBot, getGrokBotSettings().teamId) : undefined;
-  if (!hasCli && !hasProxy && !hasProcessEnv && !hasQuick && !hasCodexSandbox && !hasAgentDefaults && !grokBot) {
+  if (!hasCli && !hasProxy && !hasProcessEnv && !hasQuick && !hasCodexSandbox && !hasAgentDefaults && !grokBot && !providerProxyPlan) {
     throw new HttpError(400, "cliPaths, proxyEnv, processEnv, quickPrompts, codexSandbox, and/or agentDefaults required (or clear: true)");
   }
 
@@ -354,6 +360,7 @@ async function writeSettingsBody(
   if (grokBot) entries.push(["grok_bot", JSON.stringify(grokBot)]);
   if (cliPlan) entries.push(["cli_paths", cliPlan.json]);
   if (proxyPlan) entries.push(["proxy_env", proxyPlan.json]);
+  if (providerProxyPlan) entries.push([PI_PROVIDER_PROXY_META_KEY, providerProxyPlan.json]);
   if (processPlan) entries.push(["process_env", processPlan.json]);
   if (quickPlan) entries.push(["quick_prompts", quickPlan.json]);
   if (codexPlan) entries.push(["codex_sandbox", codexPlan.json]);
@@ -366,6 +373,7 @@ async function writeSettingsBody(
   if (grokBot) applyGrokBotSettings(grokBot);
   if (cliPlan) applyCliPathMemory(cliPlan.next);
   if (proxyPlan) applyProxyEnvMemory(proxyPlan.next);
+  if (providerProxyPlan) applyPiProviderProxy(providerProxyPlan.next);
   if (processPlan) applyProcessEnvMemory(processPlan.next);
   if (quickPlan) applyQuickPromptsMemory(quickPlan.next);
   if (codexPlan) applyCodexSandboxMemory(codexPlan.next);

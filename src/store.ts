@@ -24,6 +24,7 @@ import {
 import { insertRows } from "./databaseAdapter.js";
 import { loadCliPathOverrides } from "./cliPaths.js";
 import { loadProxyEnvOverrides } from "./proxyEnv.js";
+import { loadPiProviderProxySettings } from "./piProviderProxy.js";
 import { loadProcessEnvOverrides } from "./processEnv.js";
 import { loadQuickPrompts } from "./quickPrompts.js";
 import { loadGrokBot } from "./grokBot.js";
@@ -1033,6 +1034,7 @@ export async function initStore(): Promise<void> {
   await loadAllFromPg();
   await loadCliPathOverrides();
   await loadProxyEnvOverrides();
+  await loadPiProviderProxySettings();
   await loadProcessEnvOverrides();
   await loadQuickPrompts();
   await loadCodexSandbox();

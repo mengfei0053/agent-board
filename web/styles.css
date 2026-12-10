@@ -3056,6 +3056,15 @@ button.topbar-brand[aria-expanded="true"] {
 
 .settings-proxy-cell { min-width: 0; }
 
+.pi-provider-proxy-row { margin-bottom: 10px; }
+.pi-provider-proxy-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pi-provider-proxy-head strong { overflow-wrap: anywhere; }
+.pi-provider-proxy-head input { flex: 1 1 210px; margin: 0; }
+.pi-provider-proxy-head select { width: auto; margin: 0; }
+.pi-provider-proxy-head button { width: auto; }
+.pi-provider-proxy-fields { margin-top: 10px; }
+.pi-provider-proxy-fields[hidden] { display: none; }
+
 .process-env-list {
   display: flex;
   flex-direction: column;

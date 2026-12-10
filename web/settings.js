@@ -206,6 +206,8 @@ let activeKind = "pi";
 let lastCli = {};
 /** @type {Record<string, any>} */
 let lastProxy = {};
+let lastPiProviderProxy = {};
+const PI_PROVIDER_ID = /^[a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)*$/i;
 /** @type {{ id: string, label: string, content: string }[]} */
 let lastQuick = [];
 /** @type {Record<string, { key: string, value: string }[]>} */
@@ -480,6 +482,69 @@ function renderProxyBlock(kind, kindMap) {
     </section>`;
 }
 
+function renderPiProviderProxyRow(provider, rule) {
+  const name = escapeHtml(provider);
+  const direct = rule.mode === "direct";
+  const fields = PROXY_ORDER.map((key) => `
+    <label class="settings-row settings-proxy-cell">
+      <span class="settings-label"><code>${key}</code></span>
+      <input type="text" data-pi-provider-env="${key}" value="${escapeHtml(rule.env?.[key] || "")}" maxlength="2048"
+        placeholder="${key === "NO_PROXY" ? "如 localhost,127.0.0.1" : "如 http://127.0.0.1:7890"}" autocomplete="off" spellcheck="false" />
+    </label>`).join("");
+  return `
+    <div class="settings-row pi-provider-proxy-row" data-pi-provider-row="${name}">
+      <div class="pi-provider-proxy-head">
+        <strong><code>${name}</code></strong>
+        <select data-pi-provider-mode aria-label="${name} 代理模式">
+          <option value="inherit">继承 Pi 代理</option>
+          <option value="direct" ${direct ? "selected" : ""}>直连（不使用代理）</option>
+          <option value="custom" ${!direct ? "selected" : ""}>自定义代理</option>
+        </select>
+      </div>
+      <div class="settings-proxy-grid pi-provider-proxy-fields" ${direct ? "hidden" : ""}>${fields}</div>
+    </div>`;
+}
+
+function renderPiProviderProxyBlock() {
+  return `
+    <section class="settings-block" aria-labelledby="pi-provider-proxy-title">
+      <header class="settings-block-head">
+        <h3 class="settings-sub-title" id="pi-provider-proxy-title">按 Provider 配置代理</h3>
+        <p class="settings-block-desc">未配置的 Provider 继承上方 Pi 代理。直连不继承任何代理；自定义只使用该 Provider 填写的变量。选择带 Provider 的模型（<code>provider/model</code>），在新启动或续跑的 Pi 进程中生效。代理凭据以 <code>***</code> 显示，不改即可保留。</p>
+      </header>
+      <div id="pi-provider-proxy-list">${Object.entries(lastPiProviderProxy).map(([id, rule]) => renderPiProviderProxyRow(id, rule)).join("")}</div>
+      <div class="pi-provider-proxy-head">
+        <input type="text" id="pi-provider-proxy-id" list="pi-provider-proxy-options" placeholder="选择或输入 Provider ID" aria-label="Provider ID" maxlength="128" autocomplete="off" spellcheck="false" />
+        <datalist id="pi-provider-proxy-options"></datalist>
+        <button type="button" class="secondary" id="pi-provider-proxy-add">添加 Provider</button>
+      </div>
+    </section>`;
+}
+
+function refreshPiProviderOptions() {
+  const list = document.getElementById("pi-provider-proxy-options");
+  if (!list) return;
+  const configured = new Set([...panelsEl.querySelectorAll("[data-pi-provider-row]")].map((row) => row.dataset.piProviderRow));
+  const ids = new Set(lastAgentModels.pi.map(({ model }) => model.includes("/") ? model.split("/", 1)[0].toLowerCase() : ""));
+  list.replaceChildren(...[...ids].filter((id) => PI_PROVIDER_ID.test(id) && !configured.has(id)).sort().map((id) => new Option(id, id)));
+}
+
+function collectPiProviderProxy() {
+  const entries = [];
+  for (const row of panelsEl.querySelectorAll("[data-pi-provider-row]")) {
+    const mode = row.querySelector("[data-pi-provider-mode]").value;
+    const provider = row.dataset.piProviderRow;
+    if (mode === "direct") entries.push([provider, { mode }]);
+    if (mode === "custom") {
+      const env = Object.fromEntries([...row.querySelectorAll("[data-pi-provider-env]")]
+        .map((input) => [input.dataset.piProviderEnv, input.value.trim()]).filter(([, value]) => value));
+      if (!env.HTTP_PROXY && !env.HTTPS_PROXY && !env.ALL_PROXY) throw new Error(`${provider}：请至少填写一个代理地址，或选择直连 / 继承。`);
+      entries.push([provider, { mode, env }]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
 function processEnvRowHtml(row, idx) {
   return `
       <div class="process-env-row settings-row" data-process-env-row>
@@ -601,12 +666,14 @@ function renderPanels() {
           ${renderAgentDefaultsBlock(kind)}
           ${renderCliBlock(kind, lastCli[kind])}
           ${renderProxyBlock(kind, lastProxy[kind])}
+          ${kind === "pi" ? renderPiProviderProxyBlock() : ""}
           ${renderProcessEnvBlock(kind)}
           ${extra}
         </div>
       </div>`;
   }).join("");
   setElementHtml(panelsEl, html);
+  refreshPiProviderOptions();
 }
 
 function showKind(kind) {
@@ -729,6 +796,7 @@ function applyModelCatalog(data) {
 function renderAll(data) {
   lastCli = data.cliPaths || {};
   lastProxy = data.proxyEnv || {};
+  lastPiProviderProxy = data.piProviderProxy || {};
   lastProcessEnv = {};
   for (const kind of CLI_ORDER) {
     const map = data.processEnv && typeof data.processEnv === "object" ? data.processEnv[kind] : null;
@@ -814,6 +882,12 @@ function collectPayload() {
     processEnv[kind] = map;
   }
   const payload = { cliPaths, proxyEnv, processEnv, quickPrompts, codexSandbox, agentDefaults };
+  const piProviderProxy = collectPiProviderProxy();
+  const changed = Object.keys(piProviderProxy).length !== Object.keys(lastPiProviderProxy).length || Object.entries(piProviderProxy).some(([id, rule]) => {
+    const previous = lastPiProviderProxy[id];
+    return previous?.mode !== rule.mode || PROXY_ORDER.some((key) => previous.env?.[key] !== rule.env?.[key]);
+  });
+  if (changed) payload.piProviderProxy = piProviderProxy;
   if (!grokBotSetting.hidden) {
     const enabled = grokBotEnabled.checked;
     const slug = grokBotSlug.value.trim();
@@ -886,7 +960,30 @@ tabsEl.addEventListener("click", (e) => {
   showKind(btn.dataset.agentKind);
 });
 
+panelsEl.addEventListener("click", (e) => {
+  if (!e.target.closest("#pi-provider-proxy-add")) return;
+  const input = document.getElementById("pi-provider-proxy-id");
+  const provider = input.value.trim().toLowerCase();
+  const rows = [...panelsEl.querySelectorAll("[data-pi-provider-row]")];
+  const existing = rows.find((row) => row.dataset.piProviderRow === provider);
+  if (existing) return existing.querySelector("[data-pi-provider-mode]").focus();
+  if (!PI_PROVIDER_ID.test(provider) || provider.length > 128) return setStatus("请输入有效的 Provider ID，如 openai 或 anthropic。", false);
+  if (rows.length >= 64) return setStatus("最多配置 64 个 Provider。", false);
+  const list = document.getElementById("pi-provider-proxy-list");
+  const range = document.createRange();
+  range.selectNodeContents(list);
+  list.append(range.createContextualFragment(renderPiProviderProxyRow(provider, { mode: "direct" })));
+  input.value = "";
+  refreshPiProviderOptions();
+  list.lastElementChild.querySelector("[data-pi-provider-mode]").focus();
+  setStatus("已添加 Provider（尚未保存）。");
+});
+
 panelsEl.addEventListener("change", (e) => {
+  if (e.target.matches("[data-pi-provider-mode]")) {
+    const row = e.target.closest("[data-pi-provider-row]");
+    row.querySelector(".pi-provider-proxy-fields").hidden = e.target.value !== "custom";
+  }
   const t = e.target;
   if (t instanceof HTMLSelectElement && t.dataset.defaultEffort) {
     setStatus("已修改默认思考强度（尚未保存）。");
@@ -1061,6 +1158,7 @@ btnRefreshModels.addEventListener("click", async () => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { models, updated, failed } = await res.json();
     applyModelCatalog({ agentModels: models });
+    refreshPiProviderOptions();
     for (const input of panelsEl.querySelectorAll("input[data-default-model]")) {
       const agentKind = input.dataset.defaultModel;
       syncEffortSelectForAgent(agentKind, input.value, true);
