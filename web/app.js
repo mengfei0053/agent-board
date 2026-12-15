@@ -4063,6 +4063,7 @@ function connectEvents() {
     ensureSelectedWorkspace();
     renderWorkspaces();
     renderList();
+    openPendingUrlTask();
   });
   es.addEventListener("workspace_upsert", (ev) => {
     let data;
@@ -4158,6 +4159,23 @@ function connectEvents() {
   };
 }
 
+let pendingUrlTaskId = new URLSearchParams(window.location.search).get("task")?.trim() || null;
+
+function openPendingUrlTask() {
+  if (!pendingUrlTaskId) return;
+  const target = tasks.get(pendingUrlTaskId);
+  if (!target) return;
+  const id = pendingUrlTaskId;
+  pendingUrlTaskId = null;
+  if (target.workspaceId && workspaces.has(target.workspaceId) && target.workspaceId !== selectedWorkspaceId) {
+    selectedWorkspaceId = target.workspaceId;
+    localStorage.setItem("agent-board.workspaceId", selectedWorkspaceId);
+    renderWorkspaces();
+    renderList();
+  }
+  void openDetail(id);
+}
+
 connectEvents();
 void loadAgentModels();
 Promise.all([
@@ -4172,6 +4190,7 @@ Promise.all([
   ensureSelectedWorkspace(wsData.defaultWorkspaceId);
   renderWorkspaces();
   renderList();
+  openPendingUrlTask();
 });
 
 /* —— Brand menu (设置 / 文档) —— */

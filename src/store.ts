@@ -30,6 +30,7 @@ import { loadQuickPrompts } from "./quickPrompts.js";
 import { loadGrokBot } from "./grokBot.js";
 import { loadCodexSandbox } from "./codexSandbox.js";
 import { loadAgentDefaults } from "./agentDefaults.js";
+import { loadNotificationSettings, setNotificationWorkspaceLookup } from "./notifications.js";
 import { syncAgentModels } from "./agentModels.js";
 import { boardMetaLineSqlPattern } from "./extractOutput.js";
 import { collectUploadRefs, gcOrphanUploads } from "./uploads.js";
@@ -1040,6 +1041,8 @@ export async function initStore(): Promise<void> {
   await loadCodexSandbox();
   await loadGrokBot();
   await loadAgentDefaults();
+  setNotificationWorkspaceLookup((id) => getWorkspace(id)?.name);
+  await loadNotificationSettings();
   if (process.env.AGENT_BOARD_SKIP_MODEL_SYNC !== "1") {
     await syncAgentModels();
   }

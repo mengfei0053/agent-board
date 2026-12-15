@@ -2968,6 +2968,126 @@ button.topbar-brand[aria-expanded="true"] {
 .relay-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .relay-actions > button { height: 38px; padding: 0 16px; }
 .relay-actions [hidden] { display: none; }
+
+/* Notifications settings section */
+.settings-notify-card {
+  gap: 16px;
+}
+.settings-notify-card [hidden] { display: none; }
+.notify-common-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 18px;
+}
+.notify-channels {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.notify-channel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.notify-channel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.notify-channel-title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.notify-channel-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+.notify-toggle-switch,
+.notify-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.notify-toggle-switch input[type="checkbox"],
+.notify-check-inline input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.notify-events-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.notify-events-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.settings-notify-card select,
+.settings-notify-card textarea {
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  width: 100%;
+  box-sizing: border-box;
+  line-height: 1.45;
+}
+.settings-notify-card select:focus,
+.settings-notify-card textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.settings-notify-card textarea {
+  resize: vertical;
+  min-height: 76px;
+}
+.notify-template-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.notify-template-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.notify-preset-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.notify-save-bar {
+  align-items: center;
+  margin-top: 4px;
+}
+.notify-save-bar .settings-status {
+  margin: 0;
+}
 .pair-input-bar {
   display: flex;
   flex-wrap: wrap;

@@ -1,5 +1,6 @@
 import { teamIdHint, validBotSlug, validTeamId } from "./grokBot.js";
 import "./grokBotSettings.js";
+import "./notificationSettings.js";
 
 const tabsEl = document.getElementById("agent-tabs");
 const panelsEl = document.getElementById("agent-panels");

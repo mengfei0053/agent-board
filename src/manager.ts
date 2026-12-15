@@ -58,6 +58,7 @@ import { resolveAllowedDirectory } from "./paths.js";
 import { HttpError } from "./httpError.js";
 import { ArchivedReadonlyError } from "./taskErrors.js";
 import { buildHandoffPrompt } from "./taskHandoff.js";
+import { notifyTaskTransition } from "./notifications.js";
 import {
   addOwnedWorktree,
   cleanupOwnedWorktree,
@@ -256,6 +257,7 @@ function applyStatus(id: string, partial: Partial<Task>): Task {
   // Commit the deferred output/sideJobs snapshot before settling this run.
   if (terminal) flushPendingPatch(id);
   const fresh = getTask(id) ?? cur;
+  const prevStatus = fresh.status;
   // Keep the first real start time across continue / re-runs.
   if (merged.startedAt && fresh.startedAt) {
     merged.startedAt = fresh.startedAt;
@@ -275,15 +277,27 @@ function applyStatus(id: string, partial: Partial<Task>): Task {
     if (closed) merged.sideJobs = closed;
   }
   const next = patch(id, merged);
+  let hasQueuedFollowup = false;
   if (terminal) {
     refreshOutputFromLogs(id);
     trackRunnerExit(id, handles.get(id));
     handles.delete(id);
     bumpRun(id);
     cancelPendingPatch(id);
-    if (next.status === "succeeded" && next.followups?.length) scheduleFollowup(id);
+    if (next.status === "succeeded" && next.followups?.length) {
+      hasQueuedFollowup = !draining;
+      scheduleFollowup(id);
+    }
   }
-  return getTask(id) ?? next;
+  const finalTask = getTask(id) ?? next;
+  if (!draining && prevStatus !== finalTask.status) {
+    void notifyTaskTransition(finalTask, {
+      prevStatus,
+      hasQueuedFollowup,
+      workspaceName: getWorkspace(finalTask.workspaceId)?.name,
+    }).catch((err) => console.warn("[notifications] dispatch failed", id, err));
+  }
+  return finalTask;
 }
 
 export function refreshOutputFromLogs(id: string): Task | undefined {
@@ -1035,7 +1049,7 @@ export function interruptAgyFollowup(id: string, followupId: string, expected: {
       })).catch((err) => console.warn("[followup] AGY exit reconciliation failed", id, err));
       throw new HttpError(504, "等待 AGY 进程退出超时，未启动下一轮；待办已保留");
     }
-    const stopped = await stopTaskBody(id, true);
+    const stopped = await stopTaskBody(id, true, true);
     if (draining) throw new HttpError(503, "看板正在关闭，待办已保留");
     if (stopped.status !== "stopped" || stopped.sessionId !== task.sessionId) {
       throw new HttpError(409, "无法确认原 AGY 会话，待办已保留");
@@ -1065,13 +1079,18 @@ export function stopTask(id: string): Promise<Task> {
   return withTaskLock(id, () => stopTaskBody(id));
 }
 
-async function stopTaskBody(id: string, processExited = false): Promise<Task> {
+async function stopTaskBody(
+  id: string,
+  processExited = false,
+  suppressNotify = false,
+): Promise<Task> {
   const t = getTask(id);
   if (!t) throw new Error("not found");
   if (t.status === "archived") throw new ArchivedReadonlyError();
   // Flush first, then read sideJobs so a just-merged job is not dropped.
   flushPendingPatch(id);
   const fresh = getTask(id) ?? t;
+  const prevStatus = fresh.status;
   // Invalidate runner callbacks and stop the process before the durable
   // write, so a slow commit cannot observe a new running status or a new run.
   bumpRun(id);
@@ -1094,7 +1113,14 @@ async function stopTaskBody(id: string, processExited = false): Promise<Task> {
       sideJobs,
       pid: undefined,
     });
-    return getTask(id) ?? updated;
+    const finalTask = getTask(id) ?? updated;
+    if (!draining && !suppressNotify && prevStatus !== "stopped") {
+      void notifyTaskTransition(finalTask, {
+        prevStatus,
+        workspaceName: getWorkspace(finalTask.workspaceId)?.name,
+      }).catch((err) => console.warn("[notifications] dispatch failed", id, err));
+    }
+    return finalTask;
   } catch (err) {
     const cur = getTask(id);
     if (cur && (cur.status === "queued" || cur.status === "running" || cur.status === "blocked")) {

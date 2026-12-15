@@ -30,7 +30,7 @@
         <div class="brand-mark" aria-hidden="true">ab</div>
         <div class="topbar-brand-text">
           <h1>全局设置</h1>
-          <p class="muted">扩展分发 · Agent 运行环境 · 快捷输入 · 手机配对</p>
+          <p class="muted">扩展分发 · Agent 运行环境 · 快捷输入 · 消息通知 · 手机配对</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -56,6 +56,10 @@
               <span class="settings-nav-dot"></span>
               <span>快捷输入模板</span>
             </a>
+            <a class="settings-nav-item" href="#notifications-section">
+              <span class="settings-nav-dot"></span>
+              <span>消息通知</span>
+            </a>
             <a class="settings-nav-item" href="#relay-section">
               <span class="settings-nav-dot"></span>
               <span>中继连接</span>
@@ -67,7 +71,7 @@
           </nav>
           <div class="settings-sidebar-note">
             <strong>配置说明</strong>
-            <p>MCP 与 Skills 修改后立即同步至本机各 Agent；Agent 路径、代理、环境变量及快捷输入需点击底部「保存」生效。</p>
+            <p>MCP 与 Skills 修改后立即同步至本机各 Agent；Agent 路径、代理、环境变量及快捷输入需点击底部「保存」生效；消息通知与中继连接在各自卡片内保存。</p>
           </div>
         </aside>
 
@@ -184,6 +188,150 @@
                 </div>
               </header>
               <div id="quick-prompts-list" class="quick-prompt-list"></div>
+            </section>
+
+            <section class="settings-card settings-notify-card" id="notifications-section" aria-labelledby="notifications-title">
+              <header class="settings-block-head">
+                <div class="settings-title-row">
+                  <h2 id="notifications-title">消息通知</h2>
+                  <span class="settings-section-pill" id="notify-summary-pill">未启用</span>
+                </div>
+                <p class="settings-block-desc">在任务完成、失败、等待输入或停止时，推送到本机 <strong>Desknotify</strong> 桌面通知服务或自定义通用 <strong>Webhook</strong>（支持飞书、企业微信、钉钉、Bark、Slack 及任意 HTTP 接收端）。</p>
+              </header>
+
+              <div class="notify-common-bar">
+                <label class="pair-token-field" for="notify-board-url">
+                  <span class="pair-token-label">看板访问地址（可选，用于通知跳转链接）</span>
+                  <input id="notify-board-url" type="text" placeholder="http://127.0.0.1:8791" spellcheck="false" />
+                </label>
+                <label class="notify-check-inline">
+                  <input type="checkbox" id="notify-followup-intermediate" />
+                  <span>自动续跑的中间轮次也发送通知</span>
+                </label>
+              </div>
+
+              <div class="notify-channels">
+                <div class="notify-channel-box" id="notify-desknotify-box">
+                  <div class="notify-channel-head">
+                    <div class="notify-channel-title-group">
+                      <h3>Desknotify（本机桌面通知）</h3>
+                      <span class="settings-badge settings-badge-warn" id="notify-desknotify-badge">未检测</span>
+                    </div>
+                    <label class="notify-toggle-switch">
+                      <input type="checkbox" id="notify-desknotify-enabled" />
+                      <span>启用</span>
+                    </label>
+                  </div>
+                  <p class="settings-block-desc">通过本机 <code>POST /notify</code> 发送 Linux 原生桌面弹窗，直连回环地址不受代理影响；服务开启 D-Bus 时点击横幅可直接打开对应任务。</p>
+                  <div class="relay-grid">
+                    <label class="pair-token-field" for="notify-desknotify-url">
+                      <span class="pair-token-label">服务地址</span>
+                      <input id="notify-desknotify-url" type="text" placeholder="http://127.0.0.1:8787" spellcheck="false" />
+                    </label>
+                    <label class="pair-token-field" for="notify-desknotify-timeout">
+                      <span class="pair-token-label">停留时间（毫秒，-1 为常驻）</span>
+                      <input id="notify-desknotify-timeout" type="number" min="-1" max="600000" step="500" value="5000" />
+                    </label>
+                    <label class="pair-token-field" for="notify-desknotify-icon">
+                      <span class="pair-token-label">默认图标（可选）</span>
+                      <input id="notify-desknotify-icon" type="text" placeholder="如 dialog-information 或图片路径" spellcheck="false" />
+                    </label>
+                  </div>
+                  <div class="notify-events-row">
+                    <span class="pair-token-label">触发事件</span>
+                    <div class="notify-events-list">
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="desknotify" data-notify-event="succeeded" checked /><span>任务完成</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="desknotify" data-notify-event="failed" checked /><span>执行失败</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="desknotify" data-notify-event="blocked" checked /><span>等待输入</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="desknotify" data-notify-event="stopped" /><span>手动停止</span></label>
+                    </div>
+                  </div>
+                  <label class="notify-check-inline">
+                    <input type="checkbox" id="notify-desknotify-open-url" checked />
+                    <span>附带任务链接（点击桌面通知打开对应任务详情）</span>
+                  </label>
+                  <div class="relay-actions">
+                    <button type="button" class="secondary" id="btn-notify-desknotify-health">检测连接</button>
+                    <button type="button" class="secondary" id="btn-notify-desknotify-test">发送测试通知</button>
+                  </div>
+                  <p id="notify-desknotify-status" class="settings-status muted" role="status"></p>
+                </div>
+
+                <div class="notify-channel-box" id="notify-webhook-box">
+                  <div class="notify-channel-head">
+                    <div class="notify-channel-title-group">
+                      <h3>自定义通用 Webhook</h3>
+                    </div>
+                    <label class="notify-toggle-switch">
+                      <input type="checkbox" id="notify-webhook-enabled" />
+                      <span>启用</span>
+                    </label>
+                  </div>
+                  <p class="settings-block-desc">向任意 HTTP(S) 接口推送 JSON 事件，可选 HMAC-SHA256 签名（<code>X-Agent-Board-Signature</code>）、自定义请求头及 JSON 模板。</p>
+                  <div class="relay-grid">
+                    <label class="pair-token-field" for="notify-webhook-url">
+                      <span class="pair-token-label">Webhook URL</span>
+                      <input id="notify-webhook-url" type="text" placeholder="https://example.com/hooks/agent-board" spellcheck="false" />
+                    </label>
+                    <label class="pair-token-field" for="notify-webhook-method">
+                      <span class="pair-token-label">HTTP 方法</span>
+                      <select id="notify-webhook-method">
+                        <option value="POST">POST</option>
+                        <option value="PUT">PUT</option>
+                      </select>
+                    </label>
+                    <label class="pair-token-field" for="notify-webhook-timeout">
+                      <span class="pair-token-label">超时时间（毫秒）</span>
+                      <input id="notify-webhook-timeout" type="number" min="500" max="30000" step="500" value="5000" />
+                    </label>
+                    <label class="pair-token-field" for="notify-webhook-secret">
+                      <span class="pair-token-label">签名密钥 Secret（可选）</span>
+                      <input id="notify-webhook-secret" type="password" placeholder="可选；设置后附带 X-Agent-Board-Signature" autocomplete="off" />
+                    </label>
+                  </div>
+                  <label class="notify-check-inline" id="notify-webhook-clear-secret-wrap" hidden>
+                    <input type="checkbox" id="notify-webhook-clear-secret" />
+                    <span>保存时清除已保存的签名密钥</span>
+                  </label>
+                  <div class="notify-events-row">
+                    <span class="pair-token-label">触发事件</span>
+                    <div class="notify-events-list">
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="webhook" data-notify-event="succeeded" checked /><span>任务完成</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="webhook" data-notify-event="failed" checked /><span>执行失败</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="webhook" data-notify-event="blocked" checked /><span>等待输入</span></label>
+                      <label class="notify-check-inline"><input type="checkbox" data-notify-channel="webhook" data-notify-event="stopped" /><span>手动停止</span></label>
+                    </div>
+                  </div>
+                  <label class="pair-token-field" for="notify-webhook-headers">
+                    <span class="pair-token-label">自定义请求头（可选，每行一条 Key: Value）</span>
+                    <textarea id="notify-webhook-headers" rows="3" spellcheck="false" placeholder="Authorization: Bearer your-token&#10;X-Custom-Source: agent-board"></textarea>
+                  </label>
+                  <div class="notify-template-block">
+                    <div class="notify-template-head">
+                      <span class="pair-token-label">请求体 JSON 模板（可选，留空发送默认结构化 JSON）</span>
+                      <div class="notify-preset-btns">
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="default">默认 JSON</button>
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="feishu">飞书</button>
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="wecom">企业微信</button>
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="dingtalk">钉钉</button>
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="bark">Bark</button>
+                        <button type="button" class="secondary settings-compact-btn" data-webhook-preset="slack">Slack</button>
+                      </div>
+                    </div>
+                    <textarea id="notify-webhook-template" rows="5" spellcheck="false" placeholder='留空使用标准 JSON，或填写合法 JSON 模板，如 {"text":"{{title}}\n{{body}}\n{{url}}"}'></textarea>
+                    <p class="settings-block-desc">可用占位符：<code>{{title}}</code> <code>{{body}}</code> <code>{{event}}</code> <code>{{status}}</code> <code>{{urgency}}</code> <code>{{url}}</code> <code>{{summary}}</code> <code>{{error}}</code> <code>{{timestamp}}</code> <code>{{task.id}}</code> <code>{{task.title}}</code> <code>{{task.kind}}</code> <code>{{task.workspaceName}}</code> <code>{{task.iteration}}</code></p>
+                  </div>
+                  <div class="relay-actions">
+                    <button type="button" class="secondary" id="btn-notify-webhook-test">发送测试 Webhook</button>
+                  </div>
+                  <p id="notify-webhook-status" class="settings-status muted" role="status"></p>
+                </div>
+              </div>
+
+              <div class="relay-actions notify-save-bar">
+                <button type="button" id="btn-notify-save">保存通知配置</button>
+                <p id="notify-save-status" class="settings-status muted" role="status"></p>
+              </div>
             </section>
 
             <section class="settings-card settings-pair-card" id="relay-section" aria-labelledby="relay-title">

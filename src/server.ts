@@ -102,12 +102,21 @@ import { inspectTaskHealth } from "./taskHealth.js";
 import { relayManager } from "./relay/index.js";
 import { createBoardPairCode } from "./relay/pairCode.js";
 import { extensionManager } from "./extensions.js";
+import {
+  checkDesknotifyHealth,
+  getNotificationSettingsView,
+  saveNotificationSettings,
+  sendTestNotification,
+  setNotificationDefaultBoardUrl,
+} from "./notifications.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const webRoot = join(root, "web");
 const port = Number(process.env.PORT || 8791);
 /** Bind address: 127.0.0.1 locally; set HOST=0.0.0.0 in Docker */
 const hostname = (process.env.HOST || "127.0.0.1").trim() || "127.0.0.1";
+const defaultPublicHost = hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname;
+setNotificationDefaultBoardUrl(`http://${defaultPublicHost}:${port}`);
 
 const app = new Hono();
 
@@ -999,6 +1008,43 @@ app.post("/api/settings/relay/disconnect", async (c) => {
     return c.json(await relayManager.disconnect());
   } catch (e) {
     return errorJson(c, e, 500);
+  }
+});
+
+app.get("/api/settings/notifications", (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(getNotificationSettingsView());
+});
+
+app.put("/api/settings/notifications", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(await saveNotificationSettings(await readJsonObject(c)));
+  } catch (e) {
+    return errorJson(c, e);
+  }
+});
+
+app.post("/api/settings/notifications/desknotify-health", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    const body = await readJsonObject(c, true);
+    if (body.url != null && typeof body.url !== "string") {
+      throw new HttpError(400, "url 必须是字符串");
+    }
+    const url = typeof body.url === "string" ? body.url : undefined;
+    return c.json(await checkDesknotifyHealth(url));
+  } catch (e) {
+    return errorJson(c, e);
+  }
+});
+
+app.post("/api/settings/notifications/test", async (c) => {
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(await sendTestNotification(await readJsonObject(c)));
+  } catch (e) {
+    return errorJson(c, e);
   }
 });
 
