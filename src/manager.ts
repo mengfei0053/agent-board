@@ -24,6 +24,7 @@ import {
 } from "./store.js";
 import { publish } from "./bus.js";
 import { runners } from "./runners/index.js";
+import { AGY_UNDELIVERED } from "./runners/agy.js";
 import type { AgentKind, BoardLane, CreateTaskInput, SideJob, Task, TaskAttachment, TaskStatus, Workspace } from "./types.js";
 import { resolveDefaultModel } from "./runners/resolveDefaultModel.js";
 import { getAgentDefault } from "./agentDefaults.js";
@@ -698,6 +699,20 @@ export function continueTask(
   return withTaskLock(id, () => continueTaskBody(id, prompt, model, thinkingEffort, attachments));
 }
 
+const DEFAULT_CONTINUE = "请基于当前上下文继续完成任务";
+
+function undeliveredAgyTurn(task: Task, requested: string) {
+  if (task.kind !== "agy" || task.status !== "failed" || task.lastEvent !== AGY_UNDELIVERED) return;
+  // A new instruction supersedes the failed one. Never scan backwards into a
+  // previous, potentially executed turn. Without a session the initial prompt
+  // is already supplied by mergeContinueWithoutSession.
+  if (requested !== DEFAULT_CONTINUE && !/^(继续(?:执行)?(?:任务)?|continue)[。.!！]?$/i.test(requested)) return;
+  if (!task.iteration || task.iteration === 1) return;
+  const turn = task.prompts?.find(turn => turn.iteration === task.iteration);
+  if (!turn?.prompt.trim()) throw new HttpError(409, "无法恢复未送达的指令，请重新输入具体要求");
+  return turn;
+}
+
 async function continueTaskBody(
   id: string,
   prompt?: string,
@@ -734,6 +749,8 @@ async function continueTaskBody(
     throw new HttpError(409, "请先停止任务，再切换下一轮模型");
   }
   resolveAllowedDirectory(t.cwd, "cwd");
+  const requested = prompt?.trim() || DEFAULT_CONTINUE;
+  const retry = undeliveredAgyTurn(t, requested);
 
   beginFreshRun(id);
   const existing = handles.get(id);
@@ -747,7 +764,8 @@ async function continueTaskBody(
     handles.delete(id);
   }
 
-  const continuePrompt = prompt?.trim() || "请基于当前上下文继续完成任务";
+  // Persist the effective prompt so another pre-session failure remains retryable.
+  const continuePrompt = retry?.prompt ?? requested;
   const nextIter = (t.iteration ?? 1) + 1;
   const continuedAt = now();
   const prompts = upsertPromptTurn(t.prompts, {
@@ -792,6 +810,7 @@ async function continueTaskBody(
       type: "continue",
       iteration: nextIter,
       prompt: continuePrompt,
+      ...(retry ? { retryOf: retry.iteration, requestedPrompt: requested } : {}),
       sessionId: t.sessionId,
       model: nextModel,
       previousModel: t.model,

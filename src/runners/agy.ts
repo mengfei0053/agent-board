@@ -48,6 +48,15 @@ function parseEvent(line: string): Record<string, unknown> | undefined {
   try { return fields(JSON.parse(line)); } catch { return undefined; }
 }
 
+// Persisted in Task.lastEvent, only for a failure before AGY accepted the prompt.
+export const AGY_UNDELIVERED = "agy_prompt_undelivered";
+
+function failedBeforeSession(result: Record<string, unknown> | undefined): boolean {
+  return result?.status === "ERROR" && result.num_turns === 0 &&
+    result.conversation_id === "" && result.response === "" &&
+    typeof result.error === "string" && result.error.startsWith("Eligibility check failed:");
+}
+
 // Match the CLI's terminal diagnostic, not individual tool permission errors.
 const headlessPermissionDenial = /^(?:jetski|agy): no output produced\s*[—–-]\s*a tool required the "([\w.-]+)" permission that headless mode cannot prompt for, so it was auto-denied\./i;
 
@@ -63,8 +72,12 @@ export const agyRunner: Runner = {
       resumed,
       configuredModel: task.model,
     });
+    let eligibilityFailed = false;
+    let sawSessionActivity = false;
     const follower = createAgyTranscriptFollower({
       onStep: (step, { behindStdout }) => {
+        // Includes USER_INPUT even if stdout is blocked or arrives out of order.
+        sawSessionActivity = true;
         const usageEv = toUsageStepUpdateEvent(step);
         if (usageEv) parseUsage(usageEv);
         if (behindStdout || step.backgroundTask) {
@@ -89,6 +102,18 @@ export const agyRunner: Runner = {
         hooks.onLog(line, source);
       },
       onStatus: (patch) => {
+        if (eligibilityFailed && (patch.status === "failed" || patch.status === "succeeded")) {
+          // Drain any transcript writes between the result and process exit.
+          follower.syncNow();
+          if (!sawSessionActivity) {
+            patch = {
+              ...patch,
+              status: "failed",
+              lastEvent: AGY_UNDELIVERED,
+              error: "AGY 资格检查失败，本轮指令未送达。可点击「继续」重试，或输入新指令替代。",
+            };
+          }
+        }
         // agy can report SUCCESS with an empty response and exit 0 after an auto-denial.
         if (patch.status === "succeeded" && deniedPermission && !hasResponse) {
           patch = {
@@ -112,6 +137,13 @@ export const agyRunner: Runner = {
       classifyLine: (line, h) => {
         const ev = parseEvent(line);
         if (!ev || typeof ev.event !== "string") return;
+        // Only a standalone pre-session refusal is safe to retry. Any other
+        // protocol activity, even an init without a response, rules it out.
+        if (ev.event === "result" && failedBeforeSession(fields(ev.result))) {
+          eligibilityFailed = true;
+        } else {
+          sawSessionActivity = true;
+        }
         if (ev.event === "step_update") {
           const stepIndex = fields(ev.step_update)?.step_index;
           if (typeof stepIndex === "number" && Number.isSafeInteger(stepIndex)) {

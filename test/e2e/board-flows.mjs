@@ -645,6 +645,25 @@ async function main() {
       await page.waitForFunction(() => document.querySelectorAll(".followup-item").length === 2);
       assert.equal(createdTodo.prompts.at(-1).prompt, third.prompt);
       await closeDetailIfOpen(page);
+      // Empty continue retries an undelivered AGY turn before the next queued item.
+      const retryTask = makeTask({
+        id: "agy_retry", workspaceId: createdTodo.workspaceId, kind: "agy", status: "failed",
+        lastEvent: "agy_prompt_undelivered", iteration: 2, sessionId: "fixture-retry",
+      });
+      retryTask.followups = [{ id: "later", prompt: "下一项" }];
+      state.tasks.set(retryTask.id, retryTask);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const retrySelector = `.card[data-id="${retryTask.id}"]`;
+      await page.waitForSelector(retrySelector);
+      await page.click(retrySelector);
+      await page.waitForSelector("#detail-modal:not(.hidden) .followup-item");
+      assert.match(await page.$eval("#continue-btn", el => el.textContent), /未送达/);
+      const [retry] = await Promise.all([
+        page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/continue")),
+        page.click("#continue-btn"),
+      ]);
+      assert.ok(retry.url().endsWith(`/api/tasks/${retryTask.id}/continue`));
+      await closeDetailIfOpen(page);
       console.log("[e2e-board] E6 model picker, durable follow-ups, steer/delete and manual continue ok");
     }
 

@@ -2103,6 +2103,10 @@ function canContinue(task) {
   return agentEnabled(task.kind) && task.status !== "draft" && !taskIsActive(task);
 }
 
+function hasUndeliveredAgyPrompt(task) {
+  return task.kind === "agy" && task.status === "failed" && task.lastEvent === "agy_prompt_undelivered";
+}
+
 function handoffBlockedReason(task) {
   if (taskIsActive(task)) return "请先停止或完成当前任务，再转交给其他 Agent";
   if (task.kind === "grok" && task.status !== "succeeded") return "无法确认托管 Grok Bot 已结束远程执行，请在任务成功后转交";
@@ -2626,12 +2630,15 @@ function paintDetail(task) {
   const queued = task.followups || [];
   continueBtn.hidden = continueRow.hidden;
   continueBtn.disabled = !showContinue || submitting;
-  continueBtn.textContent = queued.length ? `继续任务（待办 ${queued.length}/${MAX_FOLLOWUP_QUEUE}）` : "继续任务";
+  const undelivered = hasUndeliveredAgyPrompt(task);
+  continueBtn.textContent = undelivered ? "继续任务（上轮未送达）"
+    : queued.length ? `继续任务（待办 ${queued.length}/${MAX_FOLLOWUP_QUEUE}）` : "继续任务";
   const isBot = task.kind === "grok";
   continueModel.closest(".continue-model-grid").hidden = isBot;
   continueModelHint.hidden = isBot;
   continueRow.querySelector(".prompt-toolbar").hidden = isBot;
-  continuePrompt.placeholder = isBot ? "用文字补充续跑说明；托管 Bot 无法读取看板本地文件。" : "可选：补充续跑说明；输入 / 选择技能，可粘贴图片。运行中按回车添加下一轮待办";
+  continuePrompt.placeholder = undelivered ? "留空重试未送达的指令；输入新指令则改用新指令。"
+    : isBot ? "用文字补充续跑说明；托管 Bot 无法读取看板本地文件。" : "可选：补充续跑说明；输入 / 选择技能，可粘贴图片。运行中按回车添加下一轮待办";
   continueModel.disabled = isBot || !canContinue(task) || !task.sessionId || submitting;
   if (continueThinkingEffort) {
     continueThinkingEffort.disabled = isBot || !canContinue(task) || submitting;
@@ -3132,7 +3139,7 @@ function handleContinueAction() {
     return submitPromptAction(task, "followups", { prompt }, input);
   }
   if (!canContinue(task)) return;
-  const head = !prompt && task.followups?.[0];
+  const head = !prompt && !hasUndeliveredAgyPrompt(task) && task.followups?.[0];
   const path = head ? `followups/${encodeURIComponent(head.id)}/continue` : "continue";
   return submitPromptAction(task, path, { ...continueOptions(), prompt: prompt || undefined }, input);
 }
