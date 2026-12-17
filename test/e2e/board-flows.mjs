@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   createState,
   createMockServer,
+  readBody,
   json,
   listen,
   launchBrowser,
@@ -90,7 +91,13 @@ async function createViaUi(page, { mode, title, prompt, model }) {
 async function main() {
   const state = createState();
   state.workspaces.get("ws_default").settings = { skills: ["docs/deploy.md"] };
-  const server = createMockServer(state);
+  const sshRequests = [];
+  const server = createMockServer(state, async (req, res, url) => {
+    if (url.pathname !== "/api/browse/ssh" || req.method !== "POST") return false;
+    sshRequests.push(await readBody(req));
+    json(res, 200, { path: "/srv/my app", parent: "/srv", entries: [] });
+    return true;
+  });
   const { base } = await listen(server);
   console.log(`[e2e-board] mock server ${base}`);
 
@@ -865,6 +872,39 @@ async function main() {
       }
     }
 
+    // SSH authentication defaults to local keys. Only the password request carries a secret.
+    {
+      await page.goto(base, { waitUntil: "networkidle2" });
+      await page.click("#ws-add");
+      await page.type("#ws-name", "开发机");
+      await page.select("#ws-mode", "ssh");
+      assert.equal(await page.$eval("#ws-auth", el => el.value), "key");
+      await page.type("#ws-host", "dev");
+      await page.click("#ws-path-pick");
+      await page.waitForSelector("#folder-use:enabled");
+      await page.click("#folder-use");
+      assert.deepEqual(sshRequests[0], { path: "ssh://dev" });
+      await page.select("#ws-auth", "password");
+      await page.type("#ws-user", "tester");
+      await page.type("#ws-port", "2222");
+      await page.type("#ws-password", "fixture");
+      const created = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/api/workspaces"));
+      await page.click("#ws-modal-submit");
+      const path = "ssh+password://tester@dev:2222/srv/my app";
+      assert.deepEqual(JSON.parse((await created).postData()), { name: "开发机", path, password: "fixture" });
+      await page.waitForSelector("#ws-modal.hidden");
+      assert.equal(await page.$eval("#ws-password", el => el.value), "");
+      const ws = [...state.workspaces.values()].find(item => item.path === path);
+      assert.equal((await openWsContextMenu(page, ws.id)).ok, true);
+      await clickCtx(page, "edit");
+      await page.waitForSelector("#ws-modal:not(.hidden)");
+      assert.equal(await page.$eval("#ws-auth", el => el.value), "password");
+      assert.equal(await page.$eval("#ws-path", el => el.value), "/srv/my app");
+      await page.click("#ws-path-pick");
+      await page.waitForSelector("#folder-use:enabled");
+      assert.deepEqual(sshRequests[1], { path, workspaceId: ws.id });
+      console.log("[e2e-board] SSH workspace create, browse and edit ok");
+    }
     console.log("[e2e-board] all E1–E7 passed");
   } finally {
     await browser.close();

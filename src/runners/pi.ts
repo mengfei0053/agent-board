@@ -5,6 +5,7 @@ import { createUsageParser } from "./usageFromEvent.js";
 import type { Runner, RunnerHandle } from "./types.js";
 import { spawnLogged } from "./common.js";
 import { resolveCliCommand } from "../cliPaths.js";
+import { isSshPath } from "../sshWorkspace.js";
 import { piProviderProxyForModel } from "../piProviderProxy.js";
 import { resolveDefaultModel } from "./resolveDefaultModel.js";
 import { mergeContinueWithoutSession } from "./promptForRun.js";
@@ -114,8 +115,9 @@ function assistantError(message: PiMessageOutcome): string | undefined {
 
 function preparePiLaunch(task: PiArgInput & { cwd: string }, opts?: { continuePrompt?: string }) {
   const isResume = Boolean(opts?.continuePrompt?.trim() && isValidPiSessionId(task.sessionId?.trim() || ""));
-  const model = task.model?.trim() || (!isResume ? resolveDefaultModel("pi", task.cwd) : undefined);
-  const proxy = piProviderProxyForModel(model);
+  const remote = isSshPath(task.cwd);
+  const model = task.model?.trim() || (!isResume && !remote ? resolveDefaultModel("pi", task.cwd) : undefined);
+  const proxy = remote ? undefined : piProviderProxyForModel(model);
   const built = buildPiRpcArgs(proxy ? { ...task, model } : task, opts);
   // Constrain Pi to this provider rather than allowing a same-named model on another provider.
   if (proxy) built.args.push("--provider", proxy.provider);
@@ -156,6 +158,7 @@ export const piRunner: Runner = {
       },
     }, {
       cliKind: "pi",
+      workspaceId: task.workspaceId,
       piProxyRule: proxyRule,
       stdinPipe: true,
       workspaceMcp: opts?.workspaceMcp,

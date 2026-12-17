@@ -3,6 +3,7 @@ import { isAbsolute, join, sep } from "node:path";
 import { HttpError } from "./httpError.js";
 import { GIT_STATUS_LIMITS, gitReadOnlyEnv } from "./gitStatus.js";
 import { resolveAllowedDirectory } from "./paths.js";
+import { isSshPath } from "./sshWorkspace.js";
 import { spawnCollect, type SpawnCollectResult } from "./spawnCollect.js";
 
 /** Read probes share the git-status deadline and byte cap. */
@@ -97,6 +98,7 @@ function isUnbornHead(result: SpawnCollectResult): boolean {
  * Unborn repositories are ineligible. Every git spawn scrubs `GIT_*`.
  */
 export async function getGitWorktreeEligibility(absPath: string): Promise<GitWorktreeEligibility> {
+  if (isSshPath(absPath)) return { ok: false, reason: "SSH 工作区暂不支持 Git worktree" };
   const root = resolveAllowedDirectory(absPath, "cwd");
   const inside = await spawnGit(root, ["rev-parse", "--is-inside-work-tree"], READ_TIMEOUT_MS);
   crashIfSpawnFailed(inside, "rev-parse");

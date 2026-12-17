@@ -10,7 +10,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Compile SQLite locally if prebuilt binary downloads are unavailable.
 # Official Node images already include matching headers under /usr/local.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 make g++ \
+ && apt-get install -y --no-install-recommends python3 make g++ openssh-client sshpass \
  && npm_config_nodedir=/usr/local pnpm install --frozen-lockfile \
  && apt-get purge -y --auto-remove python3 make g++ \
  && rm -rf /var/lib/apt/lists/*

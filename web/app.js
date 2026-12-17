@@ -148,7 +148,28 @@ let activePointerDrag = null;
 /** @type {string|null} */
 let editingWorkspaceId = null;
 /** @type {(path: string) => void} */
-let folderPickTarget = null;
+let folderRequest = null;
+let wsGeneration = 0;
+const wsMode = document.getElementById("ws-mode");
+const wsSsh = document.getElementById("ws-ssh");
+const wsHost = document.getElementById("ws-host");
+const wsPort = document.getElementById("ws-port");
+const wsUser = document.getElementById("ws-user");
+const wsAuth = document.getElementById("ws-auth");
+const wsPassword = document.getElementById("ws-password");
+const wsSubmit = document.getElementById("ws-modal-submit");
+
+function isSsh(path) {
+  return /^ssh(?:\+password)?:\/\//i.test(path);
+}
+
+function remoteWorkspace(id = selectedWorkspaceId) {
+  return isSsh(workspaces.get(id)?.path);
+}
+
+function remoteTask(task) {
+  return task?.cwd ? isSsh(task.cwd) : remoteWorkspace(task?.workspaceId);
+}
 /** @type {"draft"|"todo"} */
 let createMode = "draft";
 /** @type {{name:string,originalName:string,url:string,mime:string,size:number}[]} */
@@ -622,13 +643,19 @@ function syncCreateThinkingEffort() {
 }
 
 function applyCreateAgentDefaults() {
+  const grok = createKindSelect?.querySelector('option[value="grok"]');
+  if (grok) {
+    grok.hidden = grok.disabled = remoteWorkspace();
+    if (grok.disabled && grok.selected) createKindSelect.value = "pi";
+  }
   const kind = createKindSelect?.value || "pi";
   const isBot = kind === "grok";
   createModelInput.closest("label").hidden = isBot;
   createThinkingEffortSelect.closest("label").hidden = isBot;
-  form.querySelector(".attach-field").hidden = isBot;
-  form.querySelector(".prompt-toolbar").hidden = isBot;
-  document.getElementById("create-prompt").placeholder = isBot ? "用文字描述任务；托管 Bot 无法读取看板本地文件。" : "要 Agent 做的事（输入 / 选择技能，可粘贴或插入图片）";
+  const textOnly = isBot || remoteWorkspace();
+  form.querySelector(".attach-field").hidden = textOnly;
+  form.querySelector(".prompt-toolbar").hidden = textOnly;
+  document.getElementById("create-prompt").placeholder = textOnly ? "用文字描述任务；当前任务无法读取看板本地文件。" : "要 Agent 做的事（输入 / 选择技能，可粘贴或插入图片）";
   const def = isBot ? {} : getAgentDefaultForKind(kind);
   createDefaultsPristine = true;
   createPreferredEffort = def.thinkingEffort || "";
@@ -860,7 +887,9 @@ function setPromptStatus(forId, msg, isError = false) {
 
 async function handlePromptImageFile(forId, file) {
   const ta = document.getElementById(forId);
-  const acceptsImages = () => (forId === "create-prompt" ? createKindSelect.value : tasks.get(selectedId)?.kind) !== "grok";
+  const acceptsImages = () => forId === "create-prompt"
+    ? createKindSelect.value !== "grok" && !remoteWorkspace()
+    : tasks.get(selectedId)?.kind !== "grok" && !remoteTask(tasks.get(selectedId));
   if (!ta || !file || !acceptsImages()) return;
   const taskId = selectedId;
   setPromptStatus(forId, "上传中…");
@@ -1808,7 +1837,7 @@ async function uploadAttachmentFile(file) {
 
 async function handleCreateAttachmentFiles(fileList) {
   const files = [...(fileList || [])];
-  if (!files.length || createKindSelect.value === "grok") return;
+  if (!files.length || createKindSelect.value === "grok" || remoteWorkspace()) return;
   const batch = pendingAttachments;
   setAttachStatus(`上传中（${files.length}）…`);
   try {
@@ -1906,7 +1935,7 @@ async function refreshCreateWorktreeEligibility() {
   const wsId = selectedWorkspaceId;
   hideCreateWorktree();
   if (createUseWorktreeLabel) createUseWorktreeLabel.dataset.elig = "pending";
-  if (!wsId || createModal.classList.contains("hidden") || createKindSelect.value === "grok") {
+  if (!wsId || remoteWorkspace(wsId) || createModal.classList.contains("hidden") || createKindSelect.value === "grok") {
     if (seq === worktreeEligSeq && createUseWorktreeLabel) createUseWorktreeLabel.dataset.elig = "no";
     return;
   }
@@ -2146,6 +2175,7 @@ function metaItem(k, v, wide = false, opts = {}) {
 }
 
 function resumeMetaItem(task) {
+  if (remoteTask(task)) return metaItem("继续会话", "SSH 远程会话，请在看板中继续", true, { muted: true });
   const view = resumeCommandView({
     kind: task.kind,
     sessionId: task.sessionId,
@@ -2636,9 +2666,10 @@ function paintDetail(task) {
   const isBot = task.kind === "grok";
   continueModel.closest(".continue-model-grid").hidden = isBot;
   continueModelHint.hidden = isBot;
-  continueRow.querySelector(".prompt-toolbar").hidden = isBot;
+  const textOnly = isBot || remoteTask(task);
+  continueRow.querySelector(".prompt-toolbar").hidden = textOnly;
   continuePrompt.placeholder = undelivered ? "留空重试未送达的指令；输入新指令则改用新指令。"
-    : isBot ? "用文字补充续跑说明；托管 Bot 无法读取看板本地文件。" : "可选：补充续跑说明；输入 / 选择技能，可粘贴图片。运行中按回车添加下一轮待办";
+    : textOnly ? "用文字补充续跑说明；当前任务无法读取看板本地文件。" : "可选：补充续跑说明；输入 / 选择技能，可粘贴图片。运行中按回车添加下一轮待办";
   continueModel.disabled = isBot || !canContinue(task) || !task.sessionId || submitting;
   if (continueThinkingEffort) {
     continueThinkingEffort.disabled = isBot || !canContinue(task) || submitting;
@@ -2975,8 +3006,9 @@ async function submitCreateTask() {
     return;
   }
   const local = fd.get("kind") !== "grok";
+  const localFiles = local && !remoteWorkspace();
   const worktreeOn = Boolean(
-    local && createUseWorktreeLabel &&
+    localFiles && createUseWorktreeLabel &&
     !createUseWorktreeLabel.hidden &&
     createUseWorktree &&
     createUseWorktree.checked
@@ -2990,7 +3022,7 @@ async function submitCreateTask() {
     thinkingEffort: local ? createThinkingEffortSelect.value : undefined,
     prompt: fd.get("prompt"),
     start: createMode === "todo",
-    attachments: local && pendingAttachments.length ? pendingAttachments : undefined,
+    attachments: localFiles && pendingAttachments.length ? pendingAttachments : undefined,
     ...(worktreeOn ? { useGitWorktree: true } : {}),
   };
   const res = await fetch("/api/tasks", {
@@ -3209,6 +3241,9 @@ function ensureFolderModal() {
   if (modal) return modal;
   modal = document.createElement("div");
   modal.id = "folder-modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-label", "选择工作目录");
   modal.className = "modal hidden";
   modal.innerHTML = `
     <div class="modal-card">
@@ -3216,13 +3251,13 @@ function ensureFolderModal() {
         <strong>选择工作目录</strong>
         <button type="button" class="icon-btn" id="folder-close" aria-label="关闭">×</button>
       </div>
-      <div class="folder-path" id="folder-path"></div>
+      <div class="folder-path" id="folder-path" role="status"></div>
       <div class="folder-actions">
         <button type="button" class="secondary" id="folder-up">上级</button>
         <button type="button" class="primary" id="folder-use">使用此目录</button>
       </div>
       <div class="folder-list" id="folder-list"></div>
-      <p class="error" id="folder-error" hidden></p>
+      <p class="error" id="folder-error" role="alert" hidden></p>
     </div>`;
   document.body.appendChild(modal);
   modal.addEventListener("click", (ev) => {
@@ -3234,36 +3269,58 @@ function ensureFolderModal() {
     if (parent) loadFolder(parent);
   };
   document.getElementById("folder-use").onclick = () => {
-    const path = modal.dataset.path || "";
-    if (folderPickTarget) folderPickTarget(path);
-    else if (wsPathInput) wsPathInput.value = path;
+    wsPathInput.value = modal.dataset.path;
     closeFolderModal();
   };
   return modal;
 }
 
 function closeFolderModal() {
+  folderRequest?.abort();
+  folderRequest = null;
   document.getElementById("folder-modal")?.classList.add("hidden");
+  wsModal.inert = false;
+  document.getElementById("ws-path-pick").focus();
 }
 
 async function loadFolder(path) {
   const modal = ensureFolderModal();
   const err = document.getElementById("folder-error");
   err.hidden = true;
-  const q = path ? `?path=${encodeURIComponent(path)}` : "";
-  const res = await fetch(`/api/browse${q}`);
-  const data = await res.json();
-  if (!res.ok) {
+  folderRequest?.abort();
+  folderRequest = new AbortController();
+  const { signal } = folderRequest;
+  const remote = wsMode.value === "ssh";
+  const status = document.getElementById("folder-path");
+  status.textContent = remote ? `正在读取 ${wsHost.value} 上的目录…` : "正在读取目录…";
+  document.getElementById("folder-up").disabled = true;
+  document.getElementById("folder-use").disabled = true;
+  const list = document.getElementById("folder-list");
+  list.replaceChildren();
+  let data;
+  try {
+    const res = remote ? await fetch("/api/browse/ssh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...sshPayload(path), workspaceId: editingWorkspaceId || undefined }),
+      signal,
+    }) : await fetch(`/api/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`, { signal });
+    data = await res.json();
+    if (signal.aborted) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!data.path || !Array.isArray(data.entries)) throw new Error("目录数据无效");
+  } catch (error) {
+    if (signal.aborted) return;
+    status.textContent = path || (remote ? "远程主目录" : "本机主目录");
     err.hidden = false;
-    err.textContent = data.error || res.statusText;
+    err.textContent = `读取目录失败：${error.message}`;
     return;
   }
   modal.dataset.path = data.path;
   modal.dataset.parent = data.parent || "";
-  document.getElementById("folder-path").textContent = data.path;
+  status.textContent = data.path;
   document.getElementById("folder-up").disabled = !data.parent;
-  const list = document.getElementById("folder-list");
-  list.innerHTML = "";
+  document.getElementById("folder-use").disabled = false;
   for (const name of data.entries) {
     const b = document.createElement("button");
     b.type = "button";
@@ -3275,18 +3332,26 @@ async function loadFolder(path) {
 }
 
 document.getElementById("ws-path-pick")?.addEventListener("click", async () => {
-  folderPickTarget = (path) => { wsPathInput.value = path; };
+  if (wsMode.value === "ssh") {
+    for (const control of wsSsh.elements) if (!control.reportValidity()) return;
+    if (wsPathInput.value && !wsPathInput.reportValidity()) return;
+  } else if (isSsh(wsPathInput.value.trim())) {
+    return showWsError("请选择远程 SSH 连接并单独填写主机和路径");
+  }
   const modal = ensureFolderModal();
+  wsModal.inert = true;
   modal.classList.remove("hidden");
-  await loadFolder(wsPathInput.value.trim() || undefined);
+  document.getElementById("folder-close").focus();
+  await loadFolder(wsMode.value === "ssh" ? wsPathInput.value : wsPathInput.value.trim());
 });
 
 async function promptSkills(kind, workspaceId) {
   if (!kind || kind === "grok" || kind === "agy") return [];
+  const workspaceSkills = workspaces.get(workspaceId)?.settings?.skills || [];
+  if (remoteWorkspace(workspaceId)) return workspaceSkills;
   const res = await fetch(`/api/agents/${encodeURIComponent(kind)}/skills`);
   if (!res.ok) throw new Error("读取技能失败");
   const { skills } = await res.json();
-  const workspaceSkills = workspaces.get(workspaceId)?.settings?.skills || [];
   return [...new Set([...workspaceSkills, ...skills])];
 }
 
@@ -3338,7 +3403,7 @@ followupQueueEl?.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || handoffDialog.open) return;
-  if (!document.getElementById("folder-modal")?.classList.contains("hidden")) return closeFolderModal();
+  if (document.querySelector("#folder-modal:not(.hidden)")) return closeFolderModal();
   for (const m of [infoViewerModal, sidejobsViewerModal]) {
     if (!m.classList.contains("hidden")) return m.classList.add("hidden");
   }
@@ -3801,7 +3866,7 @@ async function loadGitStatus(force) {
   if (!gitPanel) return;
   const id = selectedWorkspaceId;
   const ws = id ? workspaces.get(id) : null;
-  if (!ws || ws.settings?.gitStatusEnabled === false) {
+  if (!ws || isSsh(ws.path) || ws.settings?.gitStatusEnabled === false) {
     gitPanel.hidden = true;
     gitShownKey = "";
     gitLoadSeq += 1;
@@ -3833,17 +3898,76 @@ async function loadGitStatus(force) {
   }
 }
 
+// SSH paths are literal, not URL-encoded. An empty suffix asks for the remote home.
+function sshAuthority() {
+  const scheme = wsAuth.value === "password" ? "ssh+password" : "ssh";
+  const user = wsUser.value ? `${wsUser.value}@` : "";
+  const port = wsPort.value ? `:${wsPort.valueAsNumber}` : "";
+  return `${scheme}://${user}${wsHost.value}${port}`;
+}
+
+function sshPayload(path) {
+  const body = { path: sshAuthority() + path };
+  if (wsAuth.value === "password" && wsPassword.value) body.password = wsPassword.value;
+  return body;
+}
+
+function syncWsConnection() {
+  const remote = wsMode.value === "ssh";
+  const password = remote && wsAuth.value === "password";
+  wsSsh.hidden = wsSsh.disabled = !remote;
+  wsUser.required = password;
+  wsUser.placeholder = password ? "必填" : "按 SSH 配置";
+  document.getElementById("ws-password-row").hidden = wsPassword.disabled = !password;
+  if (!password) wsPassword.value = "";
+  const cached = password && workspaces.get(editingWorkspaceId)?.path.startsWith(`${sshAuthority()}/`);
+  wsPassword.required = password && !cached;
+  wsPassword.placeholder = cached ? "留空使用缓存的密码" : "请输入密码";
+  wsPathInput.placeholder = remote ? "远程绝对路径，留空浏览主目录" : "选择或粘贴绝对路径";
+  wsPathInput.pattern = remote ? "/.*" : ".*";
+  wsPathInput.title = remote ? "请输入以 / 开头的远程绝对路径" : "本机绝对路径";
+  wsFormError.hidden = true;
+}
+
+wsMode.addEventListener("change", () => {
+  wsPathInput.value = "";
+  syncWsConnection();
+});
+wsSsh.addEventListener("input", syncWsConnection);
+
+function showWsError(message) {
+  wsFormError.hidden = false;
+  wsFormError.textContent = message;
+}
+
 function openWsModal(mode, ws) {
+  wsGeneration++;
+  wsForm.reset();
+  wsSubmit.disabled = false;
   editingWorkspaceId = mode === "edit" && ws ? ws.id : null;
   wsFormError.hidden = true;
   document.getElementById("ws-modal-title").textContent = editingWorkspaceId ? "编辑工作区" : "新建工作区";
   wsNameInput.value = ws?.name || "";
-  wsPathInput.value = ws?.path || "";
+  const ssh = ws?.path.match(/^ssh(\+password)?:\/\/(?:([^@/]+)@)?([^:/]+)(?::(\d+))?(\/.*)$/);
+  if (ssh) {
+    wsMode.value = "ssh";
+    wsAuth.value = ssh[1] ? "password" : "key";
+    wsUser.value = ssh[2] || "";
+    wsHost.value = ssh[3];
+    wsPort.value = ssh[4] || "";
+    wsPathInput.value = ssh[5];
+  } else {
+    wsPathInput.value = ws?.path || "";
+  }
+  syncWsConnection();
   wsModal.classList.remove("hidden");
   wsNameInput.focus();
 }
 
 function closeWsModal() {
+  wsGeneration++;
+  if (wsModal.inert) closeFolderModal();
+  wsPassword.value = "";
   wsModal.classList.add("hidden");
   editingWorkspaceId = null;
 }
@@ -3953,26 +4077,32 @@ wsModal.addEventListener("click", (e) => { if (e.target === wsModal) closeWsModa
 wsForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   wsFormError.hidden = true;
-  const body = {
-    name: wsNameInput.value.trim(),
-    path: wsPathInput.value.trim(),
-  };
+  if (wsSubmit.disabled) return;
+  const remote = wsMode.value === "ssh";
+  const path = wsPathInput.value.trim();
+  if (!remote && isSsh(path)) return showWsError("请选择远程 SSH 连接并单独填写主机和路径");
+  const body = remote ? sshPayload(wsPathInput.value) : { path };
+  body.name = wsNameInput.value.trim();
   const url = editingWorkspaceId ? `/api/workspaces/${editingWorkspaceId}` : "/api/workspaces";
-  const method = editingWorkspaceId ? "PATCH" : "POST";
-  const res = await fetch(url, {
-    method,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    wsFormError.hidden = false;
-    wsFormError.textContent = data.error || res.statusText;
-    return;
+  const generation = wsGeneration;
+  wsSubmit.disabled = true;
+  try {
+    const res = await fetch(url, {
+      method: editingWorkspaceId ? "PATCH" : "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (generation !== wsGeneration) return;
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    workspaces.set(data.workspace.id, data.workspace);
+    selectWorkspace(data.workspace.id);
+    closeWsModal();
+  } catch (error) {
+    if (generation === wsGeneration) showWsError(error.message);
+  } finally {
+    if (generation === wsGeneration) wsSubmit.disabled = false;
   }
-  workspaces.set(data.workspace.id, data.workspace);
-  selectWorkspace(data.workspace.id);
-  closeWsModal();
 });
 
 let renderListTimer = null;

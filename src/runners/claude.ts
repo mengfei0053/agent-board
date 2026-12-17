@@ -91,6 +91,7 @@ export const claudeRunner: Runner = {
     let status = task.status;
     return spawnLogged(resolveCliCommand("claude"), built.args, task.cwd, hooks, {
       cliKind: "claude",
+      workspaceId: task.workspaceId,
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => status,
       classifyLine: (line, h) => {

@@ -31,7 +31,7 @@ export function resumeCommand(input: {
   const kind = input.kind ?? "";
   const key = RESUME_BIN[kind];
   const sessionId = String(input.sessionId ?? "").trim();
-  if (!key || !sessionId) return null;
+  if (!key || !sessionId || input.cwd?.includes("://")) return null;
   const binName = (input.bin ?? resolveCliCommand(key)).trim();
   if (!binName) return null;
 

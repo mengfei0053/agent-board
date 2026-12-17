@@ -98,6 +98,7 @@ import {
   MAX_UPLOAD_OVERHEAD_BYTES,
 } from "./limits.js";
 import { resolveAllowedDirectory } from "./paths.js";
+import { browseSsh, forgetSshPassword, isSshPath, prepareWorkspaceLocation } from "./sshWorkspace.js";
 import { inspectTaskHealth } from "./taskHealth.js";
 import { relayManager } from "./relay/index.js";
 import { createBoardPairCode } from "./relay/pairCode.js";
@@ -344,6 +345,26 @@ app.get("/api/browse", (c) => {
   }
 });
 
+// Don't let a cross-origin form or text/plain POST trigger use of local SSH credentials.
+function requireSshJson(c: Context): void {
+  if (!/^application\/json(?:;|$)/i.test(c.req.header("content-type") || "") ||
+      c.req.header("sec-fetch-site") === "cross-site") {
+    throw new HttpError(400, "SSH 请求需要同源 JSON");
+  }
+}
+
+app.post("/api/browse/ssh", async (c) => {
+  try {
+    requireSshJson(c);
+    const body = await readJsonObject(c);
+    const path = requireString(body, "path", { required: true, max: 4_000 });
+    const id = requireString(body, "workspaceId");
+    return c.json(await browseSsh(path, id, body.password));
+  } catch (e) {
+    return errorJson(c, e);
+  }
+});
+
 app.get("/api/workspaces", (c) =>
   c.json({
     workspaces: workspaceSnapshot(),
@@ -356,16 +377,19 @@ app.post("/api/workspaces", async (c) => {
     const body = await readJsonObject(c);
     const name = requireString(body, "name", { required: true, max: MAX_TITLE_CHARS });
     const rawPath = requireString(body, "path", { required: true, max: 4_000 });
-    const path = resolveAllowedDirectory(rawPath, "path");
+    if (isSshPath(rawPath)) requireSshJson(c);
+    const id = nanoid(10);
+    const location = await prepareWorkspaceLocation(id, rawPath, body.password);
     const now = new Date().toISOString();
     const ws: Workspace = {
-      id: nanoid(10),
+      id,
       name,
-      path,
+      path: location.path,
       createdAt: now,
       updatedAt: now,
     };
     await upsertWorkspace(ws);
+    location.commit();
     publish({ type: "workspace_upsert", workspace: ws });
     return c.json({ workspace: ws }, 201);
   } catch (e) {
@@ -407,7 +431,7 @@ app.get("/api/workspaces/:id/git-status", async (c) => {
   const id = c.req.param("id");
   const ws = getWorkspace(id);
   if (!ws) return c.json({ error: "not found" }, 404);
-  if (ws.settings?.gitStatusEnabled === false) {
+  if (isSshPath(ws.path) || ws.settings?.gitStatusEnabled === false) {
     return c.json({
       workspaceId: id,
       root: ws.path,
@@ -446,6 +470,7 @@ app.patch("/api/workspaces/:id", async (c) => {
   if (!getWorkspace(id)) return c.json({ error: "not found" }, 404);
   try {
     const body = await readJsonObject(c);
+    if (body.password !== undefined || (typeof body.path === "string" && isSshPath(body.path.trim()))) requireSshJson(c);
     const ws = await applyWorkspacePatch(id, body);
     return c.json({ workspace: ws });
   } catch (e) {
@@ -458,6 +483,7 @@ app.delete("/api/workspaces/:id", async (c) => {
   if (!getWorkspace(id)) return c.json({ error: "not found" }, 404);
   try {
     await deleteWorkspace(id);
+    forgetSshPassword(id);
     publish({ type: "workspace_delete", workspaceIds: [id] });
     return c.json({ deleted: [id] });
   } catch (err) {

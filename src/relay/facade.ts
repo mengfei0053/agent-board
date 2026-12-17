@@ -20,6 +20,7 @@ import { ArchivedReadonlyError } from "../taskErrors.js";
 import type { AgentKind, BoardEvent, CreateTaskInput, Task, TaskAttachment, Workspace } from "../types.js";
 import { saveInlineAttachments, type InlineAttachmentInput } from "../uploads.js";
 import { applyWorkspacePatch } from "../workspaceRecord.js";
+import { forgetSshPassword, isSshPath } from "../sshWorkspace.js";
 import { RelayCommandError, relayErrorFrom } from "./errors.js";
 import { isAgentKind, WORKSPACE_ID } from "./map.js";
 import { summarizeWorkspaceGit, wireWorkspaceCard, type PhoneWorkspaceCard } from "./workspaceCard.js";
@@ -349,6 +350,7 @@ async function deleteWorkspaceWithGates(
     }
     throw relayErrorFrom(err);
   }
+  forgetSshPassword(id);
   emit({ type: "workspace_delete", workspaceIds: [id] });
 }
 
@@ -361,6 +363,7 @@ async function readWorkspaceCard(
   if (!WORKSPACE_ID.test(id)) throw new RelayCommandError("bad_request", "workspaceId is invalid");
   const ws = readSpace(id);
   if (!ws) throw new RelayCommandError("not_found", "workspace not found");
+  if (isSshPath(ws.path)) throw new RelayCommandError("unsupported", "view SSH workspaces on the board");
   return presentWorkspace(ws, eligibility, gitStatus);
 }
 
@@ -386,7 +389,11 @@ async function updateWorkspaceCard(
   if (typeof input.path !== "string" || !input.path.trim()) {
     throw new RelayCommandError("bad_request", "path is required");
   }
-  if (!readSpace(input.workspaceId)) throw new RelayCommandError("not_found", "workspace not found");
+  const current = readSpace(input.workspaceId);
+  if (!current) throw new RelayCommandError("not_found", "workspace not found");
+  if (isSshPath(current.path) || isSshPath(input.path.trim())) {
+    throw new RelayCommandError("unsupported", "edit SSH workspaces on the board");
+  }
   let ws: Workspace;
   try {
     ws = await patchSpace(input.workspaceId, {

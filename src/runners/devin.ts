@@ -102,6 +102,7 @@ export const devinRunner: Runner = {
       },
       {
         cliKind: "devin",
+        workspaceId: task.workspaceId,
         workspaceMcp: opts?.workspaceMcp,
         getStatus: () => status,
         classifyLine: (line, h) => {

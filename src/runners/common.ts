@@ -4,7 +4,9 @@ import { spawn } from "node:child_process";
 import { isBoardMetaLine } from "../extractOutput.js";
 import { childProcessEnv, lastInjectedProxyKeys } from "../proxyEnv.js";
 import { applyPiProxyToChild, type PiProviderProxyRule } from "../piProviderProxy.js";
-import type { CliCommandKey } from "../cliPaths.js";
+import { CLI_COMMAND_DEFAULTS, type CliCommandKey } from "../cliPaths.js";
+import { isSshPath, sshAgentInvocation } from "../sshWorkspace.js";
+import { primeChild } from "../spawnCollect.js";
 import type { RunnerHandle, RunnerHooks } from "./types.js";
 import type { TaskStatus } from "../types.js";
 import {
@@ -115,6 +117,7 @@ export function spawnLogged(
   opts: {
     /** Agent kind — selects per-kind proxy overrides. */
     cliKind: CliCommandKey;
+    workspaceId?: string;
     piProxyRule?: PiProviderProxyRule;
     /** Open child stdin as a pipe so the runner can send RPC commands. */
     stdinPipe?: boolean;
@@ -136,9 +139,11 @@ export function spawnLogged(
   let endedByWatchdog = false;
   let settledByWatchdog = false;
   let consecutive429 = 0;
-  const env = childProcessEnv(opts.cliKind, { NO_COLOR: "1", FORCE_COLOR: "0" });
+  const remote = isSshPath(cwd);
+  if (remote) cmd = CLI_COMMAND_DEFAULTS[opts.cliKind];
+  const env = remote ? undefined : childProcessEnv(opts.cliKind, { NO_COLOR: "1", FORCE_COLOR: "0" });
   const providerProxy = opts.cliKind === "pi" ? opts.piProxyRule : undefined;
-  const proxyKeys = providerProxy ? applyPiProxyToChild(env, providerProxy) : lastInjectedProxyKeys;
+  const proxyKeys = !env ? [] : providerProxy ? applyPiProxyToChild(env, providerProxy) : lastInjectedProxyKeys;
   let cleanupMcp = () => {};
   let mcpArgCount = 0;
   const failSync = (err: unknown): RunnerHandle => {
@@ -160,18 +165,23 @@ export function spawnLogged(
       stopAndWait: async () => settled,
     };
   };
-  try {
-    const prepared = prepareWorkspaceMcp(opts.cliKind, cwd, opts.workspaceMcp);
-    cleanupMcp = prepared.cleanup;
-    mcpArgCount = prepared.args.length;
-    args = [...prepared.args, ...args];
-    if (opts.cliKind === "agent" && !prepared.args.includes("--approve-mcps") && hasManagedCursorMcp()) {
-      args = ["--approve-mcps", ...args];
-    }
-    if (prepared.serverNames.length) hooks.onLog(JSON.stringify({
-      type: "workspace_mcp_applied", servers: prepared.serverNames,
-    }));
-  } catch (error) { return failSync(error); }
+  if (remote && /^[\[{]/.test(opts.workspaceMcp?.trim() || "")) {
+    return failSync(new Error("SSH 工作区暂不支持注入本机 MCP 配置"));
+  }
+  if (!remote) {
+    try {
+      const prepared = prepareWorkspaceMcp(opts.cliKind, cwd, opts.workspaceMcp);
+      cleanupMcp = prepared.cleanup;
+      mcpArgCount = prepared.args.length;
+      args = [...prepared.args, ...args];
+      if (opts.cliKind === "agent" && !prepared.args.includes("--approve-mcps") && hasManagedCursorMcp()) {
+        args = ["--approve-mcps", ...args];
+      }
+      if (prepared.serverNames.length) hooks.onLog(JSON.stringify({
+        type: "workspace_mcp_applied", servers: prepared.serverNames,
+      }));
+    } catch (error) { return failSync(error); }
+  }
   if (cmd.includes("\0") || args.some((a) => a.includes("\0"))) {
     return failSync(new Error("spawn arguments must not contain NUL"));
   }
@@ -181,12 +191,14 @@ export function spawnLogged(
   }
   let child;
   try {
-    child = spawn(cmd, args, {
-      cwd,
-      env,
-      stdio: [opts.stdinPipe ? "pipe" : "ignore", "pipe", "pipe"],
+    const ssh = remote ? sshAgentInvocation(cwd, opts.workspaceId || "", [cmd, ...args], opts.stdinPipe) : undefined;
+    child = spawn(ssh?.cmd ?? cmd, ssh?.args ?? args, {
+      cwd: remote ? undefined : cwd,
+      env: ssh?.env ?? env,
+      stdio: [remote || opts.stdinPipe ? "pipe" : "ignore", "pipe", "pipe", ssh?.fd3 ? "pipe" : "ignore"],
       detached: true,
     });
+    if (ssh) primeChild(child, ssh.input, ssh.fd3);
   } catch (err) {
     return failSync(err);
   }
@@ -211,7 +223,8 @@ export function spawnLogged(
     if (stdinClosed) return;
     stdinClosed = true;
     try {
-      child.stdin?.end();
+      if (remote) child.stdin?.write("\0");
+      else child.stdin?.end();
     } catch {
       /* ignore */
     }

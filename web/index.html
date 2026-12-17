@@ -31,7 +31,7 @@
           <div class="brand-mark" aria-hidden="true">ab</div>
           <div class="topbar-brand-text">
             <h1>agent-board</h1>
-            <p class="muted">本机 Agent 看板 · 工作区 / 泳道 / SSE</p>
+            <p class="muted">Agent 看板 · 工作区 / 泳道 / SSE</p>
           </div>
           <span class="brand-caret" aria-hidden="true">▾</span>
         </button>
@@ -130,7 +130,7 @@
     <button type="button" class="danger" id="bulk-delete">批量删除</button>
   </div>
 
-  <div id="ws-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div id="ws-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ws-modal-title">
     <div class="modal-card">
       <div class="modal-head">
         <h2 id="ws-modal-title">新建工作区</h2>
@@ -140,17 +140,40 @@
         <label>名称
           <input name="name" id="ws-name" required placeholder="如：agent-board" />
         </label>
-        <label>路径
-          <div class="cwd-row">
-            <input name="path" id="ws-path" required placeholder="选择或粘贴绝对路径" />
-            <button type="button" id="ws-path-pick" class="secondary">选择文件夹</button>
-          </div>
+        <label>连接方式
+          <select id="ws-mode"><option value="local">本机</option><option value="ssh">远程 SSH</option></select>
         </label>
+        <fieldset id="ws-ssh" hidden disabled aria-label="SSH 连接">
+          <div class="ws-ssh-grid">
+            <label>主机
+              <input id="ws-host" required pattern="[a-zA-Z0-9_][a-zA-Z0-9_.\-]*" title="请输入 SSH 别名、域名或 IPv4 地址" placeholder="SSH 别名、域名或 IPv4" spellcheck="false" />
+            </label>
+            <label>端口（可选）
+              <input id="ws-port" type="number" min="1" max="65535" placeholder="按 SSH 配置" />
+            </label>
+            <label>认证方式
+              <select id="ws-auth"><option value="key">本机 SSH 密钥</option><option value="password">用户名和密码</option></select>
+            </label>
+            <label>用户名
+              <input id="ws-user" pattern="[a-zA-Z0-9_][a-zA-Z0-9_.\-]*" autocomplete="off" spellcheck="false" />
+            </label>
+          </div>
+          <label id="ws-password-row" hidden>密码
+            <input id="ws-password" type="password" autocomplete="off" aria-describedby="ws-password-hint" />
+            <span id="ws-password-hint">密码仅缓存在看板服务内存中。服务重启后，请编辑工作区重新输入。</span>
+          </label>
+          <p class="muted">请先在看板所在机器验证 SSH 主机指纹。任务使用远端 Python 3 和 Agent CLI，不支持 Git worktree、Git 状态、原生 MCP 和附件。</p>
+        </fieldset>
+        <label for="ws-path">路径</label>
+        <div class="cwd-row">
+          <input name="path" id="ws-path" required placeholder="选择或粘贴绝对路径" spellcheck="false" />
+          <button type="button" id="ws-path-pick" class="secondary">选择文件夹</button>
+        </div>
         <div class="modal-actions">
           <button type="button" class="secondary" id="ws-modal-cancel">取消</button>
           <button type="submit" class="primary" id="ws-modal-submit">保存</button>
         </div>
-        <p id="ws-form-error" class="error" hidden></p>
+        <p id="ws-form-error" class="error" role="alert" hidden></p>
       </form>
     </div>
   </div>

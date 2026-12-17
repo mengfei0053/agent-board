@@ -134,6 +134,7 @@ export const codexRunner: Runner = {
     let status = task.status;
     return spawnLogged(resolveCliCommand("codex"), built.args, task.cwd, hooks, {
       cliKind: "codex",
+      workspaceId: task.workspaceId,
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => status,
       classifyLine: (line, h) => {

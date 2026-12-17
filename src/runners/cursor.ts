@@ -4,17 +4,23 @@ import type { Runner, RunnerHandle, RunnerHooks } from "./types.js";
 import { spawnLogged } from "./common.js";
 import { resolveCliCommand } from "../cliPaths.js";
 import { childProcessEnv } from "../proxyEnv.js";
+import { isSshPath, sshAgentInvocation } from "../sshWorkspace.js";
+import type { Task } from "../types.js";
 import { spawnCollect } from "../spawnCollect.js";
 import { mergeContinueWithoutSession } from "./promptForRun.js";
 
 async function ensureCursorChatId(
+  task: Task,
   hooks: RunnerHooks,
   isStopped: () => boolean,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   try {
-    const r = await spawnCollect(resolveCliCommand("agent"), ["create-chat"], {
-      env: childProcessEnv("agent", { NO_COLOR: "1" }),
+    const ssh = isSshPath(task.cwd) ? sshAgentInvocation(task.cwd, task.workspaceId, ["agent", "create-chat"]) : undefined;
+    const r = await spawnCollect(ssh?.cmd ?? resolveCliCommand("agent"), ssh?.args ?? ["create-chat"], {
+      env: ssh?.env ?? childProcessEnv("agent", { NO_COLOR: "1" }),
+      input: ssh?.input,
+      fd3: ssh?.fd3,
       timeoutMs: 20_000,
       signal,
     });
@@ -140,6 +146,7 @@ export const cursorRunner: Runner = {
       let status = task.status;
       inner = spawnLogged(resolveCliCommand("agent"), built.args, task.cwd, hooks, {
         cliKind: "agent",
+        workspaceId: task.workspaceId,
         workspaceMcp: opts?.workspaceMcp,
         getStatus: () => status,
         classifyLine: (line, h) => {
@@ -195,7 +202,7 @@ export const cursorRunner: Runner = {
         launchSafe(undefined);
       } else {
         try {
-          const id = await ensureCursorChatId(hooks, () => stopped, createChatAbort.signal);
+          const id = await ensureCursorChatId(task, hooks, () => stopped, createChatAbort.signal);
           if (!stopped) launchSafe(id);
         } catch (err) {
           failLaunch(err);

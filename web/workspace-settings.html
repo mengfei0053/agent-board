@@ -79,8 +79,9 @@
                   <h2 id="ws-basic-title">基本信息</h2>
                   <span class="settings-section-pill">工作区目录</span>
                 </div>
-                <p class="settings-block-desc">工作区显示名称与本机目录路径；任务默认运行目录（cwd）取自此处。</p>
+                <p class="settings-block-desc">工作区显示名称与目录路径；任务默认运行目录（cwd）取自此处。</p>
               </header>
+              <p id="ws-ssh-note" role="note" hidden>SSH 路径只读。请在看板侧栏选择工作区，点击「编辑」修改连接或重新输入密码。SSH 工作区不支持 Git worktree、Git 状态、原生 MCP 和附件。</p>
               <div class="settings-grid-2">
                 <label class="settings-row">
                   <span class="settings-label"><strong>名称</strong></span>
@@ -154,7 +155,8 @@
                   <h2 id="ws-mcp-title">MCP</h2>
                   <span class="settings-section-pill">工作区配置</span>
                 </div>
-                <p class="settings-block-desc">填写 <code>mcpServers</code> JSON，保存后在各 Agent 下次新建或继续任务时加载。支持 command/args/env 和 url/headers；纯文本仅作为提示词说明。Antigravity CLI (agy) 通过临时插件加载，与用户级服务并存。</p>
+                <p class="settings-block-desc" id="ws-mcp-remote" hidden>SSH 工作区不支持加载原生 MCP 服务。</p>
+                <p class="settings-block-desc" id="ws-mcp-local">填写 <code>mcpServers</code> JSON，保存后在各 Agent 下次新建或继续任务时加载。支持 command/args/env 和 url/headers；纯文本仅作为提示词说明。Antigravity CLI (agy) 通过临时插件加载，与用户级服务并存。</p>
               </header>
               <textarea id="ws-mcp" name="mcp" rows="7" placeholder='{"mcpServers":{"example":{"command":"npx","args":["-y","…"]}}}' spellcheck="false"></textarea>
             </section>

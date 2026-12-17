@@ -1329,7 +1329,16 @@ input:focus, select:focus, textarea:focus {
 textarea { resize: vertical; min-height: 96px; }
 
 .cwd-row { display: flex; gap: 8px; margin-top: 6px; }
-.cwd-row input { margin-top: 0; }
+.cwd-row input { margin-top: 0; min-width: 0; }
+#ws-ssh { border: 0; margin: 0; padding: 0; min-width: 0; }
+#ws-form [hidden], #ws-settings-form [hidden], .settings-nav-item[hidden] { display: none !important; }
+.ws-ssh-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 12px; }
+#ws-ssh p, #ws-password-hint { display: block; font-size: 12px; line-height: 1.55; margin: 4px 0 12px; }
+#ws-form label[for="ws-path"] { margin-bottom: 0; }
+#ws-form .error, #folder-error { overflow-wrap: anywhere; }
+@media (max-width: 460px) {
+  .ws-ssh-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .cwd-row button { margin-top: 0; white-space: nowrap; width: auto; flex: 0 0 auto; }
 
 .modal-actions {

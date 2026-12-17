@@ -1,7 +1,7 @@
 import { publish } from "./bus.js";
 import { HttpError } from "./httpError.js";
 import { assertTextLimit, MAX_PROMPT_CHARS, MAX_TITLE_CHARS } from "./limits.js";
-import { resolveAllowedDirectory } from "./paths.js";
+import { isSshPath, prepareWorkspaceLocation } from "./sshWorkspace.js";
 import { getWorkspace, upsertWorkspace } from "./store.js";
 import type { Workspace, WorkspaceSettings } from "./types.js";
 import { normalizeWorkspaceSettings } from "./workspaceApply.js";
@@ -23,18 +23,22 @@ export async function applyWorkspacePatch(id: string, body: Record<string, unkno
   if (body.path != null && typeof body.path !== "string") {
     throw new HttpError(400, "path must be a string");
   }
-  const path = resolveAllowedDirectory(rawPath, "path");
   if (typeof name === "string") assertTextLimit(name, MAX_TITLE_CHARS, "name");
   const settings = "settings" in body ? normalizeWorkspaceSettings(body.settings) : cur.settings;
   assertWorkspaceSettingsSize(settings);
+  const location = rawPath === cur.path && isSshPath(rawPath) && !body.password
+    ? undefined : await prepareWorkspaceLocation(id, rawPath, body.password);
+  // An SSH check can take seconds; don't resurrect a deleted or superseded record.
+  if (getWorkspace(id) !== cur) throw new HttpError(409, "工作区已变更，请刷新后重试");
   const ws: Workspace = {
     ...cur,
     name,
-    path,
+    path: location?.path ?? cur.path,
     settings,
     updatedAt: new Date().toISOString(),
   };
   await upsertWorkspace(ws);
+  location?.commit();
   publish({ type: "workspace_upsert", workspace: ws });
   return ws;
 }

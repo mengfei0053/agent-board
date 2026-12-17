@@ -55,6 +55,7 @@ export const kimiRunner: Runner = {
     let status = task.status;
     return spawnLogged(resolveCliCommand("kimi"), built.args, task.cwd, hooks, {
       cliKind: "kimi",
+      workspaceId: task.workspaceId,
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => status,
       classifyLine: (line, h) => {

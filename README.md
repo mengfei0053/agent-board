@@ -53,6 +53,17 @@
 
 工作区 MCP 通常覆盖全局同名设置；`agy` 例外，其工作区工具和用户级工具并存。各工具的通用目录扫描、跨工具自动导入仍可能让未勾选的资源可见。删除技能链接不会删除链接指向的外部目录。Pi 需要支持 MCP 的版本或适配器，OAuth 需在各 CLI 分别登录。Docker 中的路径指容器文件系统，需要自行挂载相应配置与主副本目录。参考实现：[cc-switch MCP](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.1-mcp.md)、[Skills](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/zh/3-extensions/3.3-skills.md)；Cursor / Devin 路径依据各自官方文档。
 
+## SSH 远程工作区
+
+在 Web 侧栏点「新建工作区」或「编辑」，将连接方式切换为「远程 SSH」。填写主机（支持 `~/.ssh/config` 别名、域名或 IPv4），端口留空时沿用 SSH 配置。输入远程绝对路径，或留空点击「选择文件夹」从远端用户主目录开始浏览。保存时会连接并检查目录。
+
+- **本机 SSH 密钥（默认）**：使用运行看板的系统账户的 OpenSSH 配置、默认密钥和 `ssh-agent`，用户名可选。加密密钥需提前解锁到 agent。看板不读取或上传私钥内容。
+- **用户名和密码**：看板所在机器还需安装 `sshpass`（Debian/Ubuntu：`sudo apt install sshpass`）。密码只在服务进程内存中按工作区和连接目标缓存；服务重启后，编辑工作区重新输入。请只在本机或可信的加密连接上使用看板。
+- **首次连接**：在运行看板的同一账户下用 `ssh dev` 或 `ssh -p 2222 user@host` 核对并信任主机指纹。看板严格检查 `known_hosts`，不会自动接受陌生主机。Docker 镜像包含 SSH 客户端和 `sshpass`，但容器不会自动继承宿主机的 SSH 配置、密钥或 agent。
+- **远端环境**：使用支持非交互 SSH 命令的 Linux/Unix 服务器，需安装 Python 3 和对应 Agent CLI，完成远端登录，并确保 `ssh dev 'python3 --version && command -v pi'`（按需换成其他 CLI）可用。不需要远端安装看板或挂载文件系统。目录访问权限由 SSH 账户决定；只连接受信任的开发机。
+
+新任务在远端项目中执行，日志回传看板，支持停止和继续。已有任务保留创建时的主机、认证方式和路径；更换连接目标前请先结束旧任务。看板本地的 CLI 路径、代理、自定义进程变量和用户级扩展不分发到远端。本版 SSH 工作区暂不支持看板 Git 状态、Git worktree、原生 MCP 注入、本机附件和托管 Grok Bot。
+
 ## 发布变更日志
 
 运行 `pnpm changelog`，根据 Git 提交和版本标签生成根目录的 [CHANGELOG.md](./CHANGELOG.md) 与 [CHANGELOG.zh.md](./CHANGELOG.zh.md)。需要包含完整历史和标签的克隆；可用 `pnpm changelog --ref 1.0.1 --output-dir /tmp/agent-board-release` 指定版本与输出目录。两份文件分别使用英文和中文标题、分类，具体变更描述保留提交原文，不自动翻译。

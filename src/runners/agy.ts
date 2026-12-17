@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { resolveCliCommand } from "../cliPaths.js";
+import { isSshPath } from "../sshWorkspace.js";
 import type { Task } from "../types.js";
 import {
   createAgyTranscriptFollower,
@@ -66,7 +67,8 @@ export const agyRunner: Runner = {
     if (opts?.continuePrompt?.trim() && !task.sessionId) {
       hooks.onLog(JSON.stringify({ type: "continue_new_session", kind: "agy" }));
     }
-    const logFile = prepareLogFile(opts?.logFile);
+    const remote = isSshPath(task.cwd);
+    const logFile = remote ? undefined : prepareLogFile(opts?.logFile);
     const args = buildAgyArgs(task, { ...opts, logFile });
     const parseUsage = createUsageParser("agy", () => performance.now(), {
       resumed,
@@ -88,7 +90,7 @@ export const agyRunner: Runner = {
         }
       },
     });
-    if (resumed && task.sessionId) {
+    if (!remote && resumed && task.sessionId) {
       follower.attach(task.sessionId, { fromEnd: true });
     }
     let deniedPermission: string | undefined;
@@ -126,6 +128,7 @@ export const agyRunner: Runner = {
       },
     }, {
       cliKind: "agy",
+      workspaceId: task.workspaceId,
       workspaceMcp: opts?.workspaceMcp,
       getStatus: () => task.status,
       // A resumed CLI can emit its final result and leave the process alive.
@@ -163,7 +166,7 @@ export const agyRunner: Runner = {
         const id = ev.event === "init" && typeof ev.conversation_id === "string"
           ? ev.conversation_id.trim() : "";
         if (id) {
-          follower.attach(id, { fromEnd: false });
+          if (!remote) follower.attach(id, { fromEnd: false });
           if (id !== task.sessionId) {
             task.sessionId = id;
             h.onStatus({ sessionId: id });

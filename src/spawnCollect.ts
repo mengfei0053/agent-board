@@ -1,4 +1,18 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import type { Writable } from "node:stream";
+
+/** Prime a streaming child before any protocol traffic. fd 3 is a one-shot secret pipe. */
+export function primeChild(child: ChildProcess, input?: string, fd3?: string): void {
+  if (fd3 !== undefined) {
+    const pipe = child.stdio[3] as Writable | null;
+    pipe?.on("error", () => { /* child exited before reading */ });
+    pipe?.end(fd3);
+  }
+  if (input !== undefined) {
+    child.stdin?.on("error", () => { /* child exited before reading */ });
+    child.stdin?.write(input);
+  }
+}
 
 export type SpawnCollectResult = {
   code: number | null;
@@ -18,6 +32,8 @@ export function spawnCollect(
     cwd?: string;
     env?: NodeJS.ProcessEnv;
     timeoutMs: number;
+    input?: string;
+    fd3?: string;
     maxBytes?: number;
     signal?: AbortSignal;
   },
@@ -63,9 +79,10 @@ export function spawnCollect(
       child = spawn(cmd, args, {
         cwd: opts.cwd,
         env: opts.env,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe", opts.fd3 === undefined ? "ignore" : "pipe"],
         detached: true,
       });
+      primeChild(child, opts.input, opts.fd3);
     } catch (err) {
       resolve({
         code: null,

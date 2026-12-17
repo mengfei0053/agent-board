@@ -56,6 +56,7 @@ import {
   stripImageMarkdown,
 } from "./uploads.js";
 import { resolveAllowedDirectory } from "./paths.js";
+import { isSshPath, validateTaskDirectory } from "./sshWorkspace.js";
 import { HttpError } from "./httpError.js";
 import { ArchivedReadonlyError } from "./taskErrors.js";
 import { buildHandoffPrompt } from "./taskHandoff.js";
@@ -419,7 +420,11 @@ function resolveCreateCwd(input: CreateTaskInput): { workspaceId: string; cwd: s
   if (input.workspaceId) {
     const ws = getWorkspace(input.workspaceId);
     if (!ws) throw new Error(`workspace not found: ${input.workspaceId}`);
-    const cwd = resolveAllowedDirectory(ws.path, "cwd");
+    const cwd = validateTaskDirectory(ws.path, ws.id);
+    if (isSshPath(cwd)) {
+      if (input.kind === "grok") throw new HttpError(400, "托管 Grok Bot 无法使用 SSH 工作区");
+      rejectRemoteAttachments(cwd, input.attachments);
+    }
     return { workspaceId: ws.id, cwd };
   }
   const cwd = input.cwd?.trim() || "";
@@ -475,14 +480,18 @@ function allocateTaskId(): string {
   return makeTaskId();
 }
 
-function resolveCreateModelAndEffort(input: Pick<CreateTaskInput, "kind" | "model" | "thinkingEffort">): {
+function rejectRemoteAttachments(cwd: string, attachments?: TaskAttachment[]): void {
+  if (isSshPath(cwd) && attachments?.length) throw new HttpError(400, "SSH 工作区暂不支持本机附件");
+}
+
+function resolveCreateModelAndEffort(input: Pick<CreateTaskInput, "kind" | "model" | "thinkingEffort">, cwd: string): {
   model?: string;
   thinkingEffort?: string;
 } {
   if (input.kind === "grok") return {}; // The deployed bot selects its own model.
   const agentDefault = getAgentDefault(input.kind);
   return {
-    model: input.model?.trim() || agentDefault.model || resolveDefaultModel(input.kind),
+    model: input.model?.trim() || agentDefault.model || (isSshPath(cwd) ? undefined : resolveDefaultModel(input.kind)),
     thinkingEffort: (input.thinkingEffort?.trim() ?? agentDefault.thinkingEffort) || undefined,
   };
 }
@@ -514,7 +523,7 @@ export async function createDraft(input: CreateTaskInput): Promise<Task> {
     };
   }
 
-  const { model, thinkingEffort } = resolveCreateModelAndEffort(input);
+  const { model, thinkingEffort } = resolveCreateModelAndEffort(input, cwd);
   const task: Task = {
     id,
     title,
@@ -580,7 +589,7 @@ async function startTaskBody(id: string): Promise<Task> {
     throw new Error("task is blocked; stop it before starting again");
   }
   requireAgyProcessExited(id);
-  resolveAllowedDirectory(t.cwd, "cwd");
+  validateTaskDirectory(t.cwd, t.workspaceId);
 
   beginFreshRun(id);
   const existing = handles.get(id);
@@ -648,7 +657,7 @@ export function handoffTask(id: string, kind: AgentKind, model: string | undefin
     }
     if (draining) throw new HttpError(503, "看板正在关闭，无法转交任务");
     if (!getTask(id)) throw new Error("not found");
-    resolveAllowedDirectory(task.cwd, "cwd");
+    validateTaskDirectory(task.cwd, task.workspaceId);
 
     flushPendingPatch(id);
     const current = getTask(id)!;
@@ -661,7 +670,7 @@ export function handoffTask(id: string, kind: AgentKind, model: string | undefin
     );
     const context = buildHandoffPrompt({ ...current, prompts, outputs });
     const iteration = current.iteration + 1;
-    const next = resolveCreateModelAndEffort({ kind, model });
+    const next = resolveCreateModelAndEffort({ kind, model }, task.cwd);
     const prompt = `转交：${current.kind} → ${kind}${next.model ? `（${next.model}）` : ""}，根据已有任务上下文继续。`;
     beginFreshRun(id);
     await patchDurable(id, {
@@ -748,7 +757,8 @@ async function continueTaskBody(
   if (changingModel && t.status === "blocked") {
     throw new HttpError(409, "请先停止任务，再切换下一轮模型");
   }
-  resolveAllowedDirectory(t.cwd, "cwd");
+  validateTaskDirectory(t.cwd, t.workspaceId);
+  rejectRemoteAttachments(t.cwd, attachments);
   const requested = prompt?.trim() || DEFAULT_CONTINUE;
   const retry = undeliveredAgyTurn(t, requested);
 
@@ -907,6 +917,7 @@ async function steerTaskBody(
   if (!ACTIVE.includes(t.status)) {
     return continueTaskBody(id, trimmed, undefined, undefined, attachments, followupId);
   }
+  rejectRemoteAttachments(t.cwd, attachments);
   const h = handles.get(id);
   const expandedPrompt = appendAttachmentsToPrompt(
     expandUploadUrlsInPrompt(trimmed),
@@ -1044,7 +1055,7 @@ export function interruptAgyFollowup(id: string, followupId: string, expected: {
     if (task.sessionId !== expected.sessionId) throw new HttpError(409, "AGY 会话已变化，待办未发送");
     requireAgyProcessExited(id);
     if (draining) throw new HttpError(503, "看板正在关闭，待办已保留");
-    resolveAllowedDirectory(task.cwd, "cwd");
+    validateTaskDirectory(task.cwd, task.workspaceId);
     const handle = handles.get(id);
     if (!handle?.settled) throw new HttpError(409, "无法确认当前 AGY 进程退出，待办已保留");
 

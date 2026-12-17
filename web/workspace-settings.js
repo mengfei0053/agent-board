@@ -39,9 +39,25 @@ function syncGitStatusVisibility() {
   }
 }
 
+let remotePath = "";
+
+function workspacePath() {
+  if (remotePath) return remotePath;
+  const path = pathInput.value.trim();
+  if (/^ssh(?:\+password)?:\/\//i.test(path)) throw new Error("请在看板侧栏编辑工作区以配置 SSH 连接");
+  return path;
+}
+
 function fillForm(ws) {
   nameInput.value = ws.name || "";
   pathInput.value = ws.path || "";
+  remotePath = /^ssh(?:\+password)?:\/\//.test(ws.path) ? ws.path : "";
+  pathInput.readOnly = Boolean(remotePath);
+  document.getElementById("ws-ssh-note").hidden = !remotePath;
+  document.getElementById("ws-git-section").hidden = Boolean(remotePath);
+  document.querySelector('a[href="#ws-git-section"]').hidden = Boolean(remotePath);
+  document.getElementById("ws-mcp-local").hidden = Boolean(remotePath);
+  document.getElementById("ws-mcp-remote").hidden = !remotePath;
   const s = ws.settings || {};
   promptInput.value = s.systemPrompt || "";
   skillsInput.value = Array.isArray(s.skills) ? s.skills.join("\n") : "";
@@ -92,7 +108,7 @@ form.addEventListener("submit", async (e) => {
   try {
     const body = {
       name: nameInput.value.trim(),
-      path: pathInput.value.trim(),
+      path: workspacePath(),
       settings: collectSettings(),
     };
     const res = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
@@ -121,7 +137,7 @@ btnClear.addEventListener("click", async () => {
   try {
     const body = {
       name: nameInput.value.trim(),
-      path: pathInput.value.trim(),
+      path: workspacePath(),
       settings: { systemPrompt: "", skills: [], mcp: "", gitStatusEnabled: true },
     };
     const res = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
@@ -142,7 +158,7 @@ const gitStatusBody = document.getElementById("git-status-body");
 const gitStatusSummary = document.getElementById("git-status-summary");
 
 async function loadGitStatus(refresh) {
-  if (!workspaceId || !gitStatusBody) return;
+  if (remotePath || !workspaceId || !gitStatusBody) return;
   if (gitStatusEnabledInput && !gitStatusEnabledInput.checked) {
     syncGitStatusVisibility();
     gitStatusBody.replaceChildren();
