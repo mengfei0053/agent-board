@@ -117,6 +117,7 @@ function createServer() {
           if (skills.length) next.skills = skills;
           if (typeof s.mcp === "string" && s.mcp.trim()) next.mcp = s.mcp.trim();
           if (s.gitStatusEnabled === false) next.gitStatusEnabled = false;
+          if (s.sshAgent === "remote") next.sshAgent = "remote";
           workspace.settings = Object.keys(next).length ? next : undefined;
         }
         workspace.updatedAt = new Date().toISOString();
@@ -313,6 +314,17 @@ async function main() {
     assert.equal(gitPanelHiddenOnBoard, true);
     console.log("[e2e] git status toggle off ok");
 
+    workspace.path = "ssh://dev/srv/app";
+    await page.goto(`${base}/workspaces/${workspace.id}/settings`, { waitUntil: "networkidle2" });
+    assert.equal(await page.$eval("#ws-ssh-agent", el => el.value), "local");
+    assert.match(await page.$eval("#ws-agent-hint", el => el.textContent), /\.\/remote/);
+    await page.select("#ws-ssh-agent", "remote");
+    await page.click("#btn-save-ws-settings");
+    await page.waitForFunction(() => document.querySelector("#ws-settings-status").textContent.includes("已保存"));
+    assert.equal(workspace.settings.sshAgent, "remote");
+    await page.reload({ waitUntil: "networkidle2" });
+    assert.equal(await page.$eval("#ws-ssh-agent", el => el.value), "remote");
+    console.log("[e2e] SSH defaults to local Agent and persists remote opt-in");
     console.log("[e2e] all passed");
   } finally {
     await browser.close();

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { nanoid } from "nanoid";
 import type { OutputTurn, PromptTurn, SideJob, Task, Workspace } from "./types.js";
 import { normalizeWorkspaceSettings } from "./workspaceApply.js";
+import { isSshPath } from "./sshWorkspace.js";
 import {
   archiveJsonDb,
   arrayParameter,
@@ -371,6 +372,7 @@ type TaskRow = {
   title: string;
   kind: string;
   cwd: string;
+  ssh_agent?: Task["sshAgent"] | null;
   workspace_id: string | null;
   prompt: string;
   model: string | null;
@@ -473,6 +475,8 @@ function rowToTask(
     kind: row.kind as Task["kind"],
     workspaceId: row.workspace_id || defaultWorkspaceId || "",
     cwd: row.cwd,
+    // Before the CLI host was stored, every existing SSH session ran remotely.
+    ...(isSshPath(row.cwd) ? { sshAgent: row.ssh_agent ?? (row.session_id ? "remote" : "local") } : {}),
     prompt: row.prompt,
     model: row.model ?? undefined,
     thinkingEffort: row.thinking_effort ?? undefined,
@@ -535,11 +539,11 @@ async function persistTask(task: Task): Promise<void> {
       `INSERT INTO tasks (
         id, title, kind, cwd, workspace_id, prompt, model, thinking_effort, session_id, iteration, status,
         created_at, updated_at, started_at, ended_at, pid, summary, output,
-        last_event, error, exit_code, attachments, followups, worktree
+        last_event, error, exit_code, attachments, followups, worktree, ssh_agent
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
         $12,$13,$14,$15,$16,$17,$18,
-        $19,$20,$21,$22,$23,$24
+        $19,$20,$21,$22,$23,$24,$25
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -564,7 +568,8 @@ async function persistTask(task: Task): Promise<void> {
         exit_code = EXCLUDED.exit_code,
         attachments = EXCLUDED.attachments,
         followups = EXCLUDED.followups,
-        worktree = EXCLUDED.worktree`,
+        worktree = EXCLUDED.worktree,
+        ssh_agent = EXCLUDED.ssh_agent`,
       [
         task.id,
         task.title,
@@ -590,6 +595,7 @@ async function persistTask(task: Task): Promise<void> {
         JSON.stringify(task.attachments || []),
         task.followups ? JSON.stringify(task.followups) : null,
         task.worktree ? JSON.stringify(task.worktree) : null,
+        task.sshAgent ?? null,
       ],
     );
 

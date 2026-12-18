@@ -11,6 +11,10 @@ export function normalizeWorkspaceSettings(
   }
   const rec = raw as Record<string, unknown>;
   const out: WorkspaceSettings = {};
+  if (rec.sshAgent != null && rec.sshAgent !== "local" && rec.sshAgent !== "remote") {
+    throw new HttpError(400, "settings.sshAgent must be local or remote");
+  }
+  if (rec.sshAgent === "remote") out.sshAgent = "remote";
 
   if ("systemPrompt" in rec && rec.systemPrompt != null && typeof rec.systemPrompt !== "string") {
     throw new HttpError(400, "settings.systemPrompt must be a string");
@@ -67,6 +71,10 @@ export function mergeWorkspaceSettings(
 ): WorkspaceSettings | undefined {
   if (patch === undefined) return prev;
   const next: WorkspaceSettings = { ...(prev || {}) };
+  if ("sshAgent" in patch) {
+    if (patch.sshAgent === "remote") next.sshAgent = "remote";
+    else delete next.sshAgent;
+  }
   if ("systemPrompt" in patch) {
     const s = typeof patch.systemPrompt === "string" ? patch.systemPrompt.trim() : "";
     if (s) next.systemPrompt = s;

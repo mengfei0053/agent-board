@@ -307,7 +307,7 @@ export async function ensureSchema(): Promise<void> {
   for (const statement of schema.split(";").filter((sql) => sql.trim())) await p.query(statement);
   for (const [table, column, type] of [
     ["tasks", "workspace_id", "TEXT"], ["tasks", "attachments", "JSONB"], ["tasks", "followups", "JSONB"],
-    ["tasks", "worktree", "JSONB"], ["tasks", "thinking_effort", "TEXT"],
+    ["tasks", "worktree", "JSONB"], ["tasks", "thinking_effort", "TEXT"], ["tasks", "ssh_agent", "TEXT"],
     ["workspaces", "settings", "JSONB"], ["workspaces", "sort_order", "INT"],
     ["usage_events", "provider", "TEXT"], ["usage_events", "source", "TEXT"],
     ["usage_events", "status", "TEXT"], ["usage_events", "cost_source", "TEXT"],

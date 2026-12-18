@@ -57,6 +57,7 @@ import {
 } from "./uploads.js";
 import { resolveAllowedDirectory } from "./paths.js";
 import { isSshPath, validateTaskDirectory } from "./sshWorkspace.js";
+import { projectRunner } from "./runners/localSsh.js";
 import { HttpError } from "./httpError.js";
 import { ArchivedReadonlyError } from "./taskErrors.js";
 import { buildHandoffPrompt } from "./taskHandoff.js";
@@ -373,7 +374,7 @@ export function getTaskRuntimeDiagnostics(id: string): {
 
 function spawnRunner(task: Task, prompt = task.prompt): Task {
   const id = task.id;
-  const runner = runners[task.kind];
+  const runner = projectRunner(runners[task.kind], task);
   const withUploads = appendAttachmentsToPrompt(
     expandUploadUrlsInPrompt(prompt),
     task.attachments,
@@ -416,14 +417,16 @@ function spawnRunner(task: Task, prompt = task.prompt): Task {
   return getTask(id)!;
 }
 
-function resolveCreateCwd(input: CreateTaskInput): { workspaceId: string; cwd: string } {
+function resolveCreateCwd(input: CreateTaskInput): Pick<Task, "workspaceId" | "cwd" | "sshAgent"> {
   if (input.workspaceId) {
     const ws = getWorkspace(input.workspaceId);
     if (!ws) throw new Error(`workspace not found: ${input.workspaceId}`);
     const cwd = validateTaskDirectory(ws.path, ws.id);
     if (isSshPath(cwd)) {
       if (input.kind === "grok") throw new HttpError(400, "托管 Grok Bot 无法使用 SSH 工作区");
-      rejectRemoteAttachments(cwd, input.attachments);
+      const sshAgent = ws.settings?.sshAgent ?? "local";
+      rejectRemoteAttachments(sshAgent, input.attachments);
+      return { workspaceId: ws.id, cwd, sshAgent };
     }
     return { workspaceId: ws.id, cwd };
   }
@@ -480,18 +483,18 @@ function allocateTaskId(): string {
   return makeTaskId();
 }
 
-function rejectRemoteAttachments(cwd: string, attachments?: TaskAttachment[]): void {
-  if (isSshPath(cwd) && attachments?.length) throw new HttpError(400, "SSH 工作区暂不支持本机附件");
+function rejectRemoteAttachments(sshAgent: Task["sshAgent"], attachments?: TaskAttachment[]): void {
+  if (sshAgent === "remote" && attachments?.length) throw new HttpError(400, "远端 Agent 暂不支持本机附件");
 }
 
-function resolveCreateModelAndEffort(input: Pick<CreateTaskInput, "kind" | "model" | "thinkingEffort">, cwd: string): {
+function resolveCreateModelAndEffort(input: Pick<CreateTaskInput, "kind" | "model" | "thinkingEffort">, sshAgent: Task["sshAgent"]): {
   model?: string;
   thinkingEffort?: string;
 } {
   if (input.kind === "grok") return {}; // The deployed bot selects its own model.
   const agentDefault = getAgentDefault(input.kind);
   return {
-    model: input.model?.trim() || agentDefault.model || (isSshPath(cwd) ? undefined : resolveDefaultModel(input.kind)),
+    model: input.model?.trim() || agentDefault.model || (sshAgent === "remote" ? undefined : resolveDefaultModel(input.kind)),
     thinkingEffort: (input.thinkingEffort?.trim() ?? agentDefault.thinkingEffort) || undefined,
   };
 }
@@ -501,7 +504,7 @@ export async function createDraft(input: CreateTaskInput): Promise<Task> {
   requireEnabledAgent(input.kind);
   validateGrokOptions(input.kind, input);
   const id = allocateTaskId();
-  const { workspaceId, cwd } = resolveCreateCwd(input);
+  const { workspaceId, cwd, sshAgent } = resolveCreateCwd(input);
   const plainPrompt = stripImageMarkdown(input.prompt) || input.prompt.trim();
   const title = input.title?.trim() || plainPrompt.slice(0, 48) || `${input.kind} task`;
   const createdAt = now();
@@ -523,13 +526,14 @@ export async function createDraft(input: CreateTaskInput): Promise<Task> {
     };
   }
 
-  const { model, thinkingEffort } = resolveCreateModelAndEffort(input, cwd);
+  const { model, thinkingEffort } = resolveCreateModelAndEffort(input, sshAgent);
   const task: Task = {
     id,
     title,
     kind: input.kind,
     workspaceId,
     cwd: taskCwd,
+    ...(sshAgent ? { sshAgent } : {}),
     prompt: input.prompt,
     model,
     thinkingEffort,
@@ -670,7 +674,7 @@ export function handoffTask(id: string, kind: AgentKind, model: string | undefin
     );
     const context = buildHandoffPrompt({ ...current, prompts, outputs });
     const iteration = current.iteration + 1;
-    const next = resolveCreateModelAndEffort({ kind, model }, task.cwd);
+    const next = resolveCreateModelAndEffort({ kind, model }, task.sshAgent);
     const prompt = `转交：${current.kind} → ${kind}${next.model ? `（${next.model}）` : ""}，根据已有任务上下文继续。`;
     beginFreshRun(id);
     await patchDurable(id, {
@@ -758,7 +762,7 @@ async function continueTaskBody(
     throw new HttpError(409, "请先停止任务，再切换下一轮模型");
   }
   validateTaskDirectory(t.cwd, t.workspaceId);
-  rejectRemoteAttachments(t.cwd, attachments);
+  rejectRemoteAttachments(t.sshAgent, attachments);
   const requested = prompt?.trim() || DEFAULT_CONTINUE;
   const retry = undeliveredAgyTurn(t, requested);
 
@@ -830,7 +834,7 @@ async function continueTaskBody(
 
   const fresh = getTask(id)!;
   const runId = currentRunId(id);
-  const runner = runners[fresh.kind];
+  const runner = projectRunner(runners[fresh.kind], fresh);
   const basePrompt = appendAttachmentsToPrompt(
     expandUploadUrlsInPrompt(fresh.prompt),
     fresh.attachments,
@@ -917,7 +921,7 @@ async function steerTaskBody(
   if (!ACTIVE.includes(t.status)) {
     return continueTaskBody(id, trimmed, undefined, undefined, attachments, followupId);
   }
-  rejectRemoteAttachments(t.cwd, attachments);
+  rejectRemoteAttachments(t.sshAgent, attachments);
   const h = handles.get(id);
   const expandedPrompt = appendAttachmentsToPrompt(
     expandUploadUrlsInPrompt(trimmed),

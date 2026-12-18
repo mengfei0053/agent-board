@@ -60,9 +60,19 @@
 - **本机 SSH 密钥（默认）**：使用运行看板的系统账户的 OpenSSH 配置、默认密钥和 `ssh-agent`，用户名可选。加密密钥需提前解锁到 agent。看板不读取或上传私钥内容。
 - **用户名和密码**：看板所在机器还需安装 `sshpass`（Debian/Ubuntu：`sudo apt install sshpass`）。密码只在服务进程内存中按工作区和连接目标缓存；服务重启后，编辑工作区重新输入。请只在本机或可信的加密连接上使用看板。
 - **首次连接**：在运行看板的同一账户下用 `ssh dev` 或 `ssh -p 2222 user@host` 核对并信任主机指纹。看板严格检查 `known_hosts`，不会自动接受陌生主机。Docker 镜像包含 SSH 客户端和 `sshpass`，但容器不会自动继承宿主机的 SSH 配置、密钥或 agent。
-- **远端环境**：使用支持非交互 SSH 命令的 Linux/Unix 服务器，需安装 Python 3 和对应 Agent CLI，完成远端登录，并确保 `ssh dev 'python3 --version && command -v pi'`（按需换成其他 CLI）可用。不需要远端安装看板或挂载文件系统。目录访问权限由 SSH 账户决定；只连接受信任的开发机。
+- **远端环境**：使用支持非交互 SSH 命令的 Linux/Unix 服务器，需要 Python 3 用于浏览、校验目录。无需安装看板或挂载文件系统。目录访问权限由 SSH 账户决定；只连接受信任的开发机。
 
-新任务在远端项目中执行，日志回传看板，支持停止和继续。已有任务保留创建时的主机、认证方式和路径；更换连接目标前请先结束旧任务。看板本地的 CLI 路径、代理、自定义进程变量和用户级扩展不分发到远端。本版 SSH 工作区暂不支持看板 Git 状态、Git worktree、原生 MCP 注入、本机附件和托管 Grok Bot。
+**默认使用本机 Agent**。Agent CLI、模型凭据、代理、Skills、MCP、附件和会话都在看板所在机器，远端不需要安装 Agent。每轮启动时看板建立一条 OpenSSH 复用连接，在本机独立任务目录生成 `./remote`，并自动在发送给 Agent 的提示词中说明远端项目地址、读写方法和命令示例。原始任务描述不变。比如：
+
+```sh
+./remote 'pwd && ls -la'
+./remote 'cat README.md'
+./remote 'git status --short'
+```
+
+每条命令从远程项目根目录开始，支持通过标准输入传入多行脚本。任务结束或停止后关闭连接。本机需支持 OpenSSH ControlMaster 和 Unix socket，Agent 的运行权限需允许调用 `./remote`。提示词用于引导 Agent，不会把本机文件操作自动重定向到远端。
+
+如需在开发服务器运行 Agent，在「空间设置 → 新任务的 Agent 运行位置」选择「远程开发服务器」。此时需在远端安装、登录 CLI，确保 `ssh dev 'command -v pi'`（按需换成其他 CLI）可用；不注入本机原生 MCP、附件或代理配置。已有任务保留原运行位置、主机、认证方式和路径；更换连接目标前请先结束旧任务。SSH 工作区暂不支持看板 Git 状态、Git worktree 和托管 Grok Bot。
 
 ## 发布变更日志
 

@@ -167,8 +167,17 @@ function remoteWorkspace(id = selectedWorkspaceId) {
   return isSsh(workspaces.get(id)?.path);
 }
 
+function remoteAgent(id = selectedWorkspaceId) {
+  return remoteWorkspace(id) && workspaces.get(id)?.settings?.sshAgent === "remote";
+}
+
 function remoteTask(task) {
-  return task?.cwd ? isSsh(task.cwd) : remoteWorkspace(task?.workspaceId);
+  return task?.sshAgent === "remote";
+}
+
+function workspaceHint(ws) {
+  const mode = !isSsh(ws.path) ? "" : remoteAgent(ws.id) ? " · 远端 Agent" : " · 本机 Agent（自动附加 SSH 访问说明）";
+  return `工作区：${ws.name} · ${ws.path}${mode}`;
 }
 /** @type {"draft"|"todo"} */
 let createMode = "draft";
@@ -652,7 +661,7 @@ function applyCreateAgentDefaults() {
   const isBot = kind === "grok";
   createModelInput.closest("label").hidden = isBot;
   createThinkingEffortSelect.closest("label").hidden = isBot;
-  const textOnly = isBot || remoteWorkspace();
+  const textOnly = isBot || remoteAgent();
   form.querySelector(".attach-field").hidden = textOnly;
   form.querySelector(".prompt-toolbar").hidden = textOnly;
   document.getElementById("create-prompt").placeholder = textOnly ? "用文字描述任务；当前任务无法读取看板本地文件。" : "要 Agent 做的事（输入 / 选择技能，可粘贴或插入图片）";
@@ -888,7 +897,7 @@ function setPromptStatus(forId, msg, isError = false) {
 async function handlePromptImageFile(forId, file) {
   const ta = document.getElementById(forId);
   const acceptsImages = () => forId === "create-prompt"
-    ? createKindSelect.value !== "grok" && !remoteWorkspace()
+    ? createKindSelect.value !== "grok" && !remoteAgent()
     : tasks.get(selectedId)?.kind !== "grok" && !remoteTask(tasks.get(selectedId));
   if (!ta || !file || !acceptsImages()) return;
   const taskId = selectedId;
@@ -1837,7 +1846,7 @@ async function uploadAttachmentFile(file) {
 
 async function handleCreateAttachmentFiles(fileList) {
   const files = [...(fileList || [])];
-  if (!files.length || createKindSelect.value === "grok" || remoteWorkspace()) return;
+  if (!files.length || createKindSelect.value === "grok" || remoteAgent()) return;
   const batch = pendingAttachments;
   setAttachStatus(`上传中（${files.length}）…`);
   try {
@@ -1907,9 +1916,7 @@ function openCreate(mode = "draft") {
   clearPendingAttachments();
   applyQuickPromptsToUi();
   const ws = workspaces.get(selectedWorkspaceId);
-  if (createWsHint) {
-    createWsHint.textContent = `工作区：${ws.name} · ${ws.path}`;
-  }
+  if (createWsHint) createWsHint.textContent = workspaceHint(ws);
   if (createMode === "todo") {
     createTitle.textContent = "新建 Todo";
     createHint.textContent = "创建后直接进入 Todo 并开始执行（使用当前工作区路径）。";
@@ -2175,7 +2182,7 @@ function metaItem(k, v, wide = false, opts = {}) {
 }
 
 function resumeMetaItem(task) {
-  if (remoteTask(task)) return metaItem("继续会话", "SSH 远程会话，请在看板中继续", true, { muted: true });
+  if (isSsh(task.cwd)) return metaItem("继续会话", remoteTask(task) ? "远端 Agent，请在看板中继续" : "本机 Agent · SSH 项目，请在看板中继续", true, { muted: true });
   const view = resumeCommandView({
     kind: task.kind,
     sessionId: task.sessionId,
@@ -3006,9 +3013,9 @@ async function submitCreateTask() {
     return;
   }
   const local = fd.get("kind") !== "grok";
-  const localFiles = local && !remoteWorkspace();
+  const localFiles = local && !remoteAgent();
   const worktreeOn = Boolean(
-    localFiles && createUseWorktreeLabel &&
+    local && !remoteWorkspace() && createUseWorktreeLabel &&
     !createUseWorktreeLabel.hidden &&
     createUseWorktree &&
     createUseWorktree.checked
@@ -3345,10 +3352,10 @@ document.getElementById("ws-path-pick")?.addEventListener("click", async () => {
   await loadFolder(wsMode.value === "ssh" ? wsPathInput.value : wsPathInput.value.trim());
 });
 
-async function promptSkills(kind, workspaceId) {
+async function promptSkills(kind, workspaceId, remote = remoteAgent(workspaceId)) {
   if (!kind || kind === "grok" || kind === "agy") return [];
   const workspaceSkills = workspaces.get(workspaceId)?.settings?.skills || [];
-  if (remoteWorkspace(workspaceId)) return workspaceSkills;
+  if (remote) return workspaceSkills;
   const res = await fetch(`/api/agents/${encodeURIComponent(kind)}/skills`);
   if (!res.ok) throw new Error("读取技能失败");
   const { skills } = await res.json();
@@ -3359,7 +3366,7 @@ attachSkillPicker(document.getElementById("create-prompt"), document.getElementB
   () => promptSkills(createKindSelect.value, selectedWorkspaceId));
 attachSkillPicker(continuePrompt, document.getElementById("continue-skills"), () => {
   const task = tasks.get(selectedId);
-  return promptSkills(task?.kind, task?.workspaceId);
+  return promptSkills(task?.kind, task?.workspaceId, remoteTask(task));
 });
 
 function promptEnterSubmits(e) {
@@ -3702,7 +3709,7 @@ function selectWorkspace(id) {
   renderList();
   if (createModal && !createModal.classList.contains("hidden")) {
     const ws = workspaces.get(id);
-    if (createWsHint && ws) createWsHint.textContent = `工作区：${ws.name} · ${ws.path}`;
+    if (createWsHint && ws) createWsHint.textContent = workspaceHint(ws);
     if (createUseWorktree) createUseWorktree.checked = false;
     void refreshCreateWorktreeEligibility();
   }

@@ -162,7 +162,7 @@
             <input id="ws-password" type="password" autocomplete="off" aria-describedby="ws-password-hint" />
             <span id="ws-password-hint">密码仅缓存在看板服务内存中。服务重启后，请编辑工作区重新输入。</span>
           </label>
-          <p class="muted">请先在看板所在机器验证 SSH 主机指纹。任务使用远端 Python 3 和 Agent CLI，不支持 Git worktree、Git 状态、原生 MCP 和附件。</p>
+          <p class="muted">默认用本机 Agent，自动提示它通过 SSH 读写远端项目。可在空间设置切换为远端 Agent。请先在看板所在机器验证主机指纹，远端需有 Python 3。</p>
         </fieldset>
         <label for="ws-path">路径</label>
         <div class="cwd-row">

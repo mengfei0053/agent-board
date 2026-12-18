@@ -78,7 +78,11 @@ try:
     request = json.loads(header)
     os.chdir(request['path'] or os.path.expanduser('~'))
     os.environ['PWD'] = os.getcwd()
-    if 'argv' in request:
+    if request.get('master'):
+        # Confirm the project is still reachable before starting the local CLI.
+        print('agent-board-ready', flush=True)
+        os.read(0, 1)  # EOF when the board closes this run's control connection.
+    elif 'argv' in request:
         run_agent(request['argv'], request.get('rpc', False), rest)
     else:
         inspect_directory(request.get('browse', False))

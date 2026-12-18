@@ -40,6 +40,16 @@ function syncGitStatusVisibility() {
 }
 
 let remotePath = "";
+const sshAgent = document.getElementById("ws-ssh-agent");
+function syncSshAgent() {
+  const remote = remotePath && sshAgent.value === "remote";
+  document.getElementById("ws-agent-hint").textContent = remote
+    ? "使用远端安装和登录的 Agent CLI，无法读取看板本机附件。"
+    : "使用本机 Agent、会话和配置。看板会自动提示 Agent 用 ./remote 'pwd && ls -la' 等命令访问远程项目，无需远端安装 Agent。";
+  document.getElementById("ws-mcp-local").hidden = Boolean(remote);
+  document.getElementById("ws-mcp-remote").hidden = !remote;
+}
+sshAgent.addEventListener("change", syncSshAgent);
 
 function workspacePath() {
   if (remotePath) return remotePath;
@@ -56,9 +66,9 @@ function fillForm(ws) {
   document.getElementById("ws-ssh-note").hidden = !remotePath;
   document.getElementById("ws-git-section").hidden = Boolean(remotePath);
   document.querySelector('a[href="#ws-git-section"]').hidden = Boolean(remotePath);
-  document.getElementById("ws-mcp-local").hidden = Boolean(remotePath);
-  document.getElementById("ws-mcp-remote").hidden = !remotePath;
   const s = ws.settings || {};
+  sshAgent.value = s.sshAgent || "local";
+  syncSshAgent();
   promptInput.value = s.systemPrompt || "";
   skillsInput.value = Array.isArray(s.skills) ? s.skills.join("\n") : "";
   mcpInput.value = s.mcp || "";
@@ -99,7 +109,7 @@ function collectSettings() {
     .filter(Boolean);
   const mcp = mcpInput.value;
   const gitStatusEnabled = gitStatusEnabledInput ? Boolean(gitStatusEnabledInput.checked) : true;
-  return { systemPrompt, skills, mcp, gitStatusEnabled };
+  return { systemPrompt, skills, mcp, gitStatusEnabled, ...(remotePath ? { sshAgent: sshAgent.value } : {}) };
 }
 
 form.addEventListener("submit", async (e) => {
@@ -138,7 +148,7 @@ btnClear.addEventListener("click", async () => {
     const body = {
       name: nameInput.value.trim(),
       path: workspacePath(),
-      settings: { systemPrompt: "", skills: [], mcp: "", gitStatusEnabled: true },
+      settings: collectSettings(),
     };
     const res = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
       method: "PATCH",

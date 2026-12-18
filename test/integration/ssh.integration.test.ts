@@ -12,8 +12,12 @@ test("SSH workspace: browse, validate, save, run and resume without persisting a
   const { forgetSshPassword } = await import("../../src/sshWorkspace.js");
   const root = testDataRoot();
   const originalPath = process.env.PATH;
+  const originalCache = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = join(root, "cache");
   t.after(async () => {
     process.env.PATH = originalPath;
+    if (originalCache) process.env.XDG_CACHE_HOME = originalCache;
+    else delete process.env.XDG_CACHE_HOME;
     await store.flushPersist();
     await store.closePool();
     await stopTestDb();
@@ -34,13 +38,20 @@ shift 2
 exec "$@"
 `, { mode: 0o700 });
   writeFileSync(join(bin, "ssh"), `#!/bin/sh
-case "$*" in *'${password}'*|*'$(exit 9)'*) exit 3;; esac
-case "$*" in *'-oStrictHostKeyChecking=yes'*) ;; *) exit 4;; esac
+case "$*" in *'${password}'*) exit 3;; esac
 for arg do command="$arg"; done
-exec /bin/sh -c "$command"
+case "$*" in
+  *'-oProxyCommand=false'*) exec /bin/sh -c "$command" ;;
+  *'$(exit 9)'*) exit 3 ;;
+  *'-oStrictHostKeyChecking=yes'*) exec /bin/sh -c "$command" ;;
+  *) exit 4 ;;
+esac
 `, { mode: 0o700 });
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
-require('node:fs').writeFileSync('received', JSON.stringify(process.argv.slice(2)));
+const fs = require('node:fs');
+const local = fs.existsSync('./remote');
+const target = local ? require('node:child_process').execFileSync('./remote', ['pwd'], {encoding:'utf8'}).trim() : process.cwd();
+fs.writeFileSync(require('node:path').join(target, 'received'), JSON.stringify({cwd: process.cwd(), args: process.argv.slice(2)}));
 console.log(JSON.stringify({type:'result', result:'ssh done'}));
 `, { mode: 0o700 });
   const request = async (url: string, body: object, expected = 200, method = "POST") => {
@@ -71,24 +82,52 @@ console.log(JSON.stringify({type:'result', result:'ssh done'}));
   const input = { workspaceId, prompt: "do not expand: $(exit 9)", kind: "claude" };
   await request("/api/tasks", { ...input, useGitWorktree: true }, 400);
   const { task } = await request("/api/tasks", { ...input, start: true }, 201);
-  const waitDone = async () => {
+  const waitDone = async (id: string, project: string) => {
     const end = Date.now() + 5000;
-    while (["running", "queued"].includes(store.getTask(task.id)!.status) && Date.now() < end) await delay(25);
-    const current = store.getTask(task.id)!;
+    while (["running", "queued"].includes(store.getTask(id)!.status) && Date.now() < end) await delay(25);
+    const current = store.getTask(id)!;
     assert.equal(current.status, "succeeded", current.error);
-    assert.equal(current.cwd, path);
-    return JSON.parse(readFileSync(join(cwd, "received"), "utf8"));
+    const received = readFileSync(join(project, "received"), "utf8");
+    assert.ok(!received.includes(password));
+    return JSON.parse(received);
   };
-  assert.ok((await waitDone()).includes(input.prompt));
-  await request(wsUrl, { path: path + "/child" }, 200, "PATCH");
+  assert.equal(task.sshAgent, "local");
+  const first = await waitDone(task.id, cwd);
+  assert.notEqual(first.cwd, cwd);
+  assert.ok(first.cwd.startsWith(join(root, "cache")));
+  assert.ok(first.args.at(-1).includes("./remote 'pwd && ls -la'"));
+  assert.ok(first.args.at(-1).includes(path));
+  assert.ok(first.args.at(-1).endsWith(input.prompt));
+  assert.equal(store.getTask(task.id)?.prompt, input.prompt);
+  assert.ok(!readFileSync(join(first.cwd, "remote"), "utf8").includes(password));
+  await request(wsUrl, { settings: { sshAgent: "unknown" } }, 400, "PATCH");
+  await request(wsUrl, { path: path + "/child", settings: { sshAgent: "remote" } }, 200, "PATCH");
   const resume = `/api/tasks/${task.id}/continue`;
   await request(resume, { prompt: "again" });
-  const args = await waitDone();
-  assert.ok(args.includes("again") && args.includes("--resume"));
+  const again = await waitDone(task.id, cwd);
+  assert.equal(again.cwd, first.cwd);
+  assert.equal(store.getTask(task.id)?.cwd, path);
+  assert.ok(again.args.at(-1).endsWith("again") && again.args.includes("--resume"));
+  assert.equal(again.args.at(-1).split("[SSH 远程项目]").length, 2);
+  const { task: remote } = await request("/api/tasks", { ...input, start: true }, 201);
+  assert.equal(remote.sshAgent, "remote");
+  const received = await waitDone(remote.id, join(cwd, "child"));
+  assert.equal(received.cwd, join(cwd, "child"));
+  assert.equal(received.args.at(-1), input.prompt);
   forgetSshPassword(workspaceId);
   await request(resume, { prompt: "missing password" }, 400);
   await request(wsUrl, { password }, 200, "PATCH");
   await store.flushPersist();
+  const saved = await store.getPool().query("SELECT id, ssh_agent FROM tasks");
+  assert.equal(saved.rows.find(row => row.id === task.id)?.ssh_agent, "local");
+  assert.equal(saved.rows.find(row => row.id === remote.id)?.ssh_agent, "remote");
+  // Simulate a session created before the CLI host was recorded.
+  await store.getPool().query("UPDATE tasks SET ssh_agent = NULL WHERE id = $1", [remote.id]);
+  await store.closePool();
+  store.disableMemoryStoreForTests();
+  await store.initStore();
+  assert.equal(store.getTask(task.id)?.sshAgent, "local");
+  assert.equal(store.getTask(remote.id)?.sshAgent, "remote");
   for (const table of ["workspaces", "tasks", "task_logs"]) {
     const rows = (await store.getPool().query(`SELECT * FROM ${table}`)).rows;
     assert.ok(!JSON.stringify(rows).includes(password));

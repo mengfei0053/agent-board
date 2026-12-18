@@ -73,6 +73,8 @@ export type BoardLane = "draft" | "todo" | "running" | "done" | "archived";
 
 /** Per-workspace overrides applied when starting tasks in this space */
 export type WorkspaceSettings = {
+  /** SSH projects use a local CLI unless explicitly opted into a remote CLI. */
+  sshAgent?: "local" | "remote";
   /** System / space prompt prepended on first run (and continue without session) */
   systemPrompt?: string;
   /** Skill names or paths (one entry each) */
@@ -93,7 +95,7 @@ export type WorkspaceSettings = {
 export type Workspace = {
   id: string;
   name: string;
-  /** Absolute path used as task cwd */
+  /** Absolute local path or SSH project location. */
   path: string;
   createdAt: string;
   updatedAt: string;
@@ -110,6 +112,8 @@ export type Task = {
   /** Workspace this task belongs to */
   workspaceId: string;
   cwd: string;
+  /** Snapshot the CLI host so a settings change cannot redirect an existing session. */
+  sshAgent?: "local" | "remote";
   prompt: string;
   model?: string;
   thinkingEffort?: string;

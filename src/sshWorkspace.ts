@@ -53,11 +53,12 @@ export function validateTaskDirectory(cwd: string, workspaceId: string): string 
   return cwd;
 }
 
-function sshInvocation(target: Target, password: string | undefined, request: object) {
+function sshInvocation(target: Target, password: string | undefined, request: object, masterSocket?: string) {
   const args = [
     "-T", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=10", "-oConnectionAttempts=1",
     "-oServerAliveInterval=15", "-oServerAliveCountMax=3", "-oClearAllForwardings=yes",
-    "-oForwardAgent=no", "-oForwardX11=no", "-oPermitLocalCommand=no", "-oControlPath=none",
+    "-oForwardAgent=no", "-oForwardX11=no", "-oPermitLocalCommand=no",
+    ...(masterSocket ? ["-M", "-S", masterSocket, "-oControlPersist=no"] : ["-oControlPath=none"]),
     "-oNumberOfPasswordPrompts=1", "-oStdinNull=no", "-oRemoteCommand=none",
     ...(target.usePassword ? ["-oBatchMode=no", "-oPreferredAuthentications=password"]
       : ["-oBatchMode=yes", "-oPreferredAuthentications=publickey"]),
@@ -78,6 +79,11 @@ function sshInvocation(target: Target, password: string | undefined, request: ob
     fd3: password ? password + "\n" : undefined,
     input: JSON.stringify({ path: target.path, ...request }) + "\n",
   };
+}
+
+export function sshMasterInvocation(cwd: string, workspaceId: string, socket: string) {
+  const target = parseSshPath(cwd);
+  return sshInvocation(target, passwordFor(target, workspaceId), { master: true }, socket);
 }
 
 export function sshAgentInvocation(cwd: string, workspaceId: string, argv: string[], rpc = false) {
