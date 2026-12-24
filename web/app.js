@@ -1982,22 +1982,25 @@ function closeCreate() {
   createModelPicker.clear();
 }
 
-let shouldScrollOutputToLastTurn = false;
 let lastPaintedRoundCount = 0;
+let lastAutoScrollTop = null;
 
 function scrollOutputToLastTurn() {
-  if (!detailOutput) return;
-  const turns = detailOutput.querySelectorAll(".output-turn");
-  const lastTurn = turns.length ? turns[turns.length - 1] : null;
-  if (!lastTurn || turns.length <= 1) {
-    detailOutput.scrollTop = 0;
-    return;
-  }
+  const lastTurn = detailOutput.lastElementChild;
+  if (!lastTurn) return;
   const containerRect = detailOutput.getBoundingClientRect();
   const turnRect = lastTurn.getBoundingClientRect();
   const targetTop = detailOutput.scrollTop + (turnRect.top - containerRect.top) - 12;
   detailOutput.scrollTop = Math.max(0, Math.round(targetTop));
+  // The browser clamps the target when the last round is shorter than the viewport.
+  lastAutoScrollTop = detailOutput.scrollTop;
 }
+
+function realignLastTurn() {
+  if (detailOutput.scrollTop === lastAutoScrollTop) scrollOutputToLastTurn();
+}
+
+detailOutput.addEventListener("load", realignLastTurn, true);
 
 function isEditingDetailTitle() {
   return Boolean(editingTitleTaskId && detailTitleEditor && !detailTitleEditor.hidden);
@@ -2116,7 +2119,7 @@ async function openDetail(id) {
   lastOutputSig = "";
   lastPaintedTaskId = null;
   lastPaintedRoundCount = 0;
-  shouldScrollOutputToLastTurn = true;
+  lastAutoScrollTop = null;
   cancelDetailTitleEdit();
   clearContinuePrompt();
   applyQuickPromptsToUi();
@@ -2214,11 +2217,6 @@ function promptsOf(task) {
 function paintOutput(task) {
   const sig = outputSignature(task);
   if (lastPaintedTaskId === task.id && lastOutputSig === sig && detailOutput.childNodes.length) {
-    if (shouldScrollOutputToLastTurn) {
-      shouldScrollOutputToLastTurn = false;
-      scrollOutputToLastTurn();
-      window.requestAnimationFrame(() => scrollOutputToLastTurn());
-    }
     return;
   }
   const prevTaskId = lastPaintedTaskId;
@@ -2270,8 +2268,10 @@ function paintOutput(task) {
   if (rounds.length) {
     const prevScrollTop = detailOutput.scrollTop;
     const isNewRound = prevTaskId === task.id && rounds.length > lastPaintedRoundCount;
-    const shouldScrollToLast = shouldScrollOutputToLastTurn || prevTaskId !== task.id || isNewRound;
-    shouldScrollOutputToLastTurn = false;
+    // Full detail can expand clipped history without changing the round count.
+    // Keep the last round anchored unless the reader has scrolled away.
+    const shouldScrollToLast = prevTaskId !== task.id || isNewRound || prevScrollTop === lastAutoScrollTop;
+    lastAutoScrollTop = null;
     lastPaintedRoundCount = rounds.length;
     detailOutput.classList.remove("empty-output");
     detailOutput.replaceChildren();
@@ -2349,7 +2349,7 @@ function paintOutput(task) {
     }
     if (shouldScrollToLast) {
       scrollOutputToLastTurn();
-      window.requestAnimationFrame(() => scrollOutputToLastTurn());
+      window.requestAnimationFrame(realignLastTurn);
     } else {
       detailOutput.scrollTop = prevScrollTop;
     }

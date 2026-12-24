@@ -13,7 +13,11 @@ import {
 
 async function main() {
   const state = createState();
-  const server = createMockServer(state);
+  let detailGate;
+  const server = createMockServer(state, async (req, _res, url) => {
+    if (req.method === "GET" && url.pathname === "/api/tasks/multi_round_task") await detailGate;
+    return false;
+  });
   const { base } = await listen(server);
   console.log(`[e2e-low] mock server ${base}`);
 
@@ -208,12 +212,22 @@ async function main() {
     );
     await page.reload({ waitUntil: "networkidle2" });
     await page.waitForSelector('.card[data-id="multi_round_task"]');
-    await page.click('.card[data-id="multi_round_task"]');
-    await page.waitForSelector('#detail-modal:not(.hidden) #detail-output .output-turn[data-iteration="6"]');
-    await page.waitForFunction(() => {
-      const box = document.getElementById("detail-output");
-      return box && box.scrollTop > 0;
-    });
+    // Let the cached board summary finish scrolling before the full reply arrives.
+    async function openWithLongerHistory(marker, scrollUp) {
+      state.tasks.get("multi_round_task").outputs[0].text += `\n\n${manyRoundsText.repeat(4)}\n\n${marker}`;
+      let release;
+      detailGate = new Promise((resolve) => { release = resolve; });
+      try {
+        await page.click('.card[data-id="multi_round_task"]');
+        await page.waitForSelector('#detail-modal:not(.hidden) #detail-output .output-turn[data-iteration="6"]');
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (scrollUp) await page.$eval("#detail-output", (box) => { box.scrollTop = 100; });
+      } finally {
+        release();
+      }
+      await page.waitForFunction((text) => document.getElementById("detail-output").textContent.includes(text), {}, marker);
+    }
+    await openWithLongerHistory("完整历史内容", false);
     const detailScrollMetrics = await page.evaluate(() => {
       const box = document.getElementById("detail-output");
       const lastTurn = box.querySelector('.output-turn[data-iteration="6"]');
@@ -229,6 +243,10 @@ async function main() {
     });
     assert.ok(detailScrollMetrics.scrollTop > 0, "detail-output should scroll down to the last round");
     assert.ok(detailScrollMetrics.lastTurnVisibleInViewport, "last round should be positioned inside detail-output viewport");
+    await page.click("#detail-close");
+    await page.waitForSelector("#detail-modal.hidden");
+    await openWithLongerHistory("更多历史内容", true);
+    assert.equal(await page.$eval("#detail-output", (box) => box.scrollTop), 100, "detail load should respect manual scrolling");
     await page.click("#detail-close");
     await page.waitForSelector("#detail-modal.hidden");
     console.log("[e2e-low] detail drawer auto-scroll to last round ok");
