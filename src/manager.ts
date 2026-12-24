@@ -24,7 +24,7 @@ import {
 } from "./store.js";
 import { publish } from "./bus.js";
 import { runners } from "./runners/index.js";
-import { AGY_UNDELIVERED } from "./runners/agy.js";
+import { AGY_UNCERTAIN, AGY_UNDELIVERED } from "./runners/agy.js";
 import type { AgentKind, BoardLane, CreateTaskInput, SideJob, Task, TaskAttachment, TaskStatus, Workspace } from "./types.js";
 import { resolveDefaultModel } from "./runners/resolveDefaultModel.js";
 import { getAgentDefault } from "./agentDefaults.js";
@@ -715,12 +715,14 @@ export function continueTask(
 const DEFAULT_CONTINUE = "请基于当前上下文继续完成任务";
 
 function undeliveredAgyTurn(task: Task, requested: string) {
-  if (task.kind !== "agy" || task.status !== "failed" || task.lastEvent !== AGY_UNDELIVERED) return;
-  // A new instruction supersedes the failed one. Never scan backwards into a
-  // previous, potentially executed turn. Without a session the initial prompt
-  // is already supplied by mergeContinueWithoutSession.
+  if (task.kind !== "agy" || task.status !== "failed") return;
   if (requested !== DEFAULT_CONTINUE && !/^(继续(?:执行)?(?:任务)?|continue)[。.!！]?$/i.test(requested)) return;
-  if (!task.iteration || task.iteration === 1) return;
+  if (task.lastEvent === AGY_UNCERTAIN) {
+    throw new HttpError(409, "上轮指令送达状态不明，不能直接继续。请核对执行结果并输入具体指令。");
+  }
+  // Only retry the current, positively undelivered turn. A fresh run already
+  // gets the initial prompt via mergeContinueWithoutSession.
+  if (task.lastEvent !== AGY_UNDELIVERED || !task.iteration || task.iteration === 1) return;
   const turn = task.prompts?.find(turn => turn.iteration === task.iteration);
   if (!turn?.prompt.trim()) throw new HttpError(409, "无法恢复未送达的指令，请重新输入具体要求");
   return turn;
@@ -835,11 +837,14 @@ async function continueTaskBody(
   const fresh = getTask(id)!;
   const runId = currentRunId(id);
   const runner = projectRunner(runners[fresh.kind], fresh);
-  const basePrompt = appendAttachmentsToPrompt(
-    expandUploadUrlsInPrompt(fresh.prompt),
-    fresh.attachments,
-  );
   const hasSession = Boolean(fresh.sessionId);
+  // An uncertain first launch may have run even without returning a session ID.
+  // Start with the reviewed text instead of merging in the original command.
+  const reviewedStart = !hasSession && t.kind === "agy" && t.lastEvent === AGY_UNCERTAIN;
+  const basePrompt = appendAttachmentsToPrompt(
+    expandUploadUrlsInPrompt(reviewedStart ? continuePrompt : fresh.prompt),
+    reviewedStart ? attachments : fresh.attachments,
+  );
   // Re-apply workspace prefix only when continuing without a session (fresh run).
   const wsSettings = getWorkspace(fresh.workspaceId)?.settings;
   const runnerPrompt = fresh.kind === "grok" ? fresh.prompt : applyWorkspaceToPrompt(wsSettings, basePrompt, {
@@ -872,7 +877,7 @@ async function continueTaskBody(
         },
       },
       {
-        continuePrompt: contPrompt,
+        continuePrompt: reviewedStart ? undefined : contPrompt,
         workspaceMcp: fresh.kind === "grok" ? undefined : wsSettings?.mcp,
         logFile: fresh.kind === "agy" ? agyCliLogPath(id) : undefined,
       },

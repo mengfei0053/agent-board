@@ -332,6 +332,10 @@
           </div>
           <p id="continue-model-hint" class="muted continue-hint"></p>
           <div id="continue-quick-prompts" class="quick-prompts" hidden></div>
+          <div id="agy-delivery-warning" class="error" role="status" hidden>
+            上轮指令可能已执行。请先核对结果，本次只发送输入框中的内容。
+            <button type="button" id="review-agy-prompt" class="secondary">填入上轮指令</button>
+          </div>
           <ul id="followup-queue" class="followup-queue" hidden aria-label="待办下一轮提示词"></ul>
           <textarea id="continue-prompt" aria-controls="continue-skills" aria-autocomplete="list" rows="2" placeholder="可选：补充续跑说明；留空则「请基于当前上下文继续完成任务」（可粘贴图片）。运行中按回车作为待办下一轮提示词（最多 5 条）"></textarea>
           <div id="continue-skills" class="skill-picker" role="listbox" aria-label="可用技能" hidden></div>

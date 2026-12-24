@@ -45,6 +45,8 @@ export type AgyTranscriptStep = {
   createdAt?: string;
   model?: string;
   summary?: string;
+  /** Local delivery check only; never copied into transcript log events. */
+  userInput?: string;
   usage?: AgyTranscriptUsage;
   toolCalls?: AgyTranscriptToolCall[];
   backgroundTask?: AgyTranscriptBackgroundTask;
@@ -230,6 +232,7 @@ export function parseAgyTranscriptLine(line: string): AgyTranscriptStep | null {
     createdAt,
     model,
     summary,
+    ...(type === "USER_INPUT" ? { userInput: content } : {}),
     usage,
     toolCalls,
     backgroundTask,

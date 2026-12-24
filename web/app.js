@@ -75,6 +75,8 @@ const continueModelClear = document.getElementById("continue-model-clear");
 const continueThinkingEffort = document.getElementById("continue-thinking-effort");
 const continueHint = document.getElementById("continue-hint");
 const continueError = document.getElementById("continue-error");
+const agyDeliveryWarning = document.getElementById("agy-delivery-warning");
+const reviewAgyPrompt = document.getElementById("review-agy-prompt");
 const followupQueueEl = document.getElementById("followup-queue");
 /** Prevent overlapping prompt mutations for one task, including across modal opens. */
 const pendingPromptActions = new Set();
@@ -2146,6 +2148,10 @@ function hasUndeliveredAgyPrompt(task) {
   return task.kind === "agy" && task.status === "failed" && task.lastEvent === "agy_prompt_undelivered";
 }
 
+function hasUncertainAgyPrompt(task) {
+  return task.kind === "agy" && task.status === "failed" && task.lastEvent === "agy_prompt_uncertain";
+}
+
 function handoffBlockedReason(task) {
   if (taskIsActive(task)) return "请先停止或完成当前任务，再转交给其他 Agent";
   if (task.kind === "grok" && task.status !== "succeeded") return "无法确认托管 Grok Bot 已结束远程执行，请在任务成功后转交";
@@ -2668,14 +2674,19 @@ function paintDetail(task) {
   continueBtn.hidden = continueRow.hidden;
   continueBtn.disabled = !showContinue || submitting;
   const undelivered = hasUndeliveredAgyPrompt(task);
-  continueBtn.textContent = undelivered ? "继续任务（上轮未送达）"
+  const uncertain = hasUncertainAgyPrompt(task);
+  agyDeliveryWarning.hidden = !uncertain;
+  reviewAgyPrompt.disabled = submitting || task.promptTruncated;
+  continueBtn.textContent = uncertain ? "发送核对后的指令"
+    : undelivered ? "继续任务（上轮未送达）"
     : queued.length ? `继续任务（待办 ${queued.length}/${MAX_FOLLOWUP_QUEUE}）` : "继续任务";
   const isBot = task.kind === "grok";
   continueModel.closest(".continue-model-grid").hidden = isBot;
   continueModelHint.hidden = isBot;
   const textOnly = isBot || remoteTask(task);
   continueRow.querySelector(".prompt-toolbar").hidden = textOnly;
-  continuePrompt.placeholder = undelivered ? "留空重试未送达的指令；输入新指令则改用新指令。"
+  continuePrompt.placeholder = uncertain ? "请明确下一步，例如：只检查当前进度，不重复执行。"
+    : undelivered ? "留空重试未送达的指令；输入新指令则改用新指令。"
     : textOnly ? "用文字补充续跑说明；当前任务无法读取看板本地文件。" : "可选：补充续跑说明；输入 / 选择技能，可粘贴图片。运行中按回车添加下一轮待办";
   continueModel.disabled = isBot || !canContinue(task) || !task.sessionId || submitting;
   if (continueThinkingEffort) {
@@ -3169,6 +3180,19 @@ async function submitPromptAction(task, path, body, submittedInput) {
   }
 }
 
+reviewAgyPrompt.addEventListener("click", () => {
+  const task = tasks.get(selectedId);
+  if (!task || !hasUncertainAgyPrompt(task) || task.promptTruncated) return;
+  const previous = task.prompts?.find(turn => turn.iteration === iterationOf(task))?.prompt;
+  if (!previous) return showContinueError(task.id, new Error("找不到上轮指令，请手动输入。"));
+  const draft = continuePrompt.value;
+  if (draft !== previous && !draft.startsWith(`${previous}\n\n`)) {
+    continuePrompt.value = draft ? `${previous}\n\n${draft}` : previous;
+  }
+  continueError.hidden = true;
+  continuePrompt.focus();
+});
+
 function handleContinueAction() {
   const task = tasks.get(selectedId);
   if (!task || task.status === "draft" || !agentEnabled(task.kind) || pendingPromptActions.has(task.id)) return;
@@ -3178,6 +3202,11 @@ function handleContinueAction() {
     return submitPromptAction(task, "followups", { prompt }, input);
   }
   if (!canContinue(task)) return;
+  if (!prompt && hasUncertainAgyPrompt(task)) {
+    showContinueError(task.id, new Error("请先核对上轮执行结果，再输入具体指令。"));
+    continuePrompt.focus();
+    return;
+  }
   const head = !prompt && !hasUndeliveredAgyPrompt(task) && task.followups?.[0];
   const path = head ? `followups/${encodeURIComponent(head.id)}/continue` : "continue";
   return submitPromptAction(task, path, { ...continueOptions(), prompt: prompt || undefined }, input);

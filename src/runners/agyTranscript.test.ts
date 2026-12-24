@@ -32,6 +32,14 @@ describe("agyTranscript path and line parsing", () => {
     }
   });
 
+  it("keeps USER_INPUT available for local matching but out of transcript log events", () => {
+    const step = parseAgyTranscriptLine(JSON.stringify({
+      step_index: 1, type: "USER_INPUT", status: "DONE", content: "private instruction",
+    }));
+    assert.equal(step?.userInput, "private instruction");
+    assert.doesNotMatch(JSON.stringify(formatAgyTranscriptLogEvent(step!)), /private instruction/);
+  });
+
   it("parses PLANNER_RESPONSE usage, summary, and JSON-quoted tool_calls", () => {
     const step = parseAgyTranscriptLine(JSON.stringify({
       step_index: 121,

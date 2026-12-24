@@ -14,6 +14,12 @@ import { mergeContinueWithoutSession } from "./promptForRun.js";
 import type { Runner, RunnerStartOptions } from "./types.js";
 import { createUsageParser } from "./usageFromEvent.js";
 
+function agyPrompt(task: Pick<Task, "prompt" | "sessionId">, followUp?: string): string {
+  return followUp && !task.sessionId
+    ? mergeContinueWithoutSession(task.prompt, followUp)
+    : followUp || task.prompt;
+}
+
 export function buildAgyArgs(
   task: Pick<Task, "prompt" | "sessionId" | "model" | "thinkingEffort">,
   opts?: Pick<RunnerStartOptions, "continuePrompt" | "logFile">,
@@ -25,10 +31,7 @@ export function buildAgyArgs(
   if (task.thinkingEffort) args.push("--effort", task.thinkingEffort);
   const logFile = opts?.logFile?.trim();
   if (logFile && !logFile.includes("\0")) args.push("--log-file", logFile);
-  const prompt = followUp && !task.sessionId
-    ? mergeContinueWithoutSession(task.prompt, followUp)
-    : followUp || task.prompt;
-  args.push(`--print=${prompt}`);
+  args.push(`--print=${agyPrompt(task, followUp)}`);
   return args;
 }
 
@@ -51,6 +54,13 @@ function parseEvent(line: string): Record<string, unknown> | undefined {
 
 // Persisted in Task.lastEvent, only for a failure before AGY accepted the prompt.
 export const AGY_UNDELIVERED = "agy_prompt_undelivered";
+export const AGY_UNCERTAIN = "agy_prompt_uncertain";
+const CASCADE_TIMEOUT = "timeout waiting for cascade to start running";
+
+function matchesUserInput(content: string, prompt: string): boolean {
+  const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content)?.[1] ?? content;
+  return request.trim() === prompt.trim();
+}
 
 function failedBeforeSession(result: Record<string, unknown> | undefined): boolean {
   return result?.status === "ERROR" && result.num_turns === 0 &&
@@ -74,11 +84,18 @@ export const agyRunner: Runner = {
       resumed,
       configuredModel: task.model,
     });
+    const sentPrompt = agyPrompt(task, opts?.continuePrompt?.trim());
     let eligibilityFailed = false;
     let sawSessionActivity = false;
+    let cascadeTimeout = false;
+    let cascadeDiagnostic = false;
+    let inputRecorded = false;
     const follower = createAgyTranscriptFollower({
       onStep: (step, { behindStdout }) => {
         // Includes USER_INPUT even if stdout is blocked or arrives out of order.
+        if (step.type === "USER_INPUT" && step.status === "DONE" && step.userInput) {
+          inputRecorded ||= matchesUserInput(step.userInput, sentPrompt);
+        }
         sawSessionActivity = true;
         const usageEv = toUsageStepUpdateEvent(step);
         if (usageEv) parseUsage(usageEv);
@@ -100,14 +117,27 @@ export const agyRunner: Runner = {
       onLog: (line, source) => {
         if (source === "stderr") {
           deniedPermission ??= headlessPermissionDenial.exec(line.trim())?.[1];
+          cascadeDiagnostic ||= line.trim() === `error: ${CASCADE_TIMEOUT}`;
         }
         hooks.onLog(line, source);
       },
       onStatus: (patch) => {
-        if (eligibilityFailed && (patch.status === "failed" || patch.status === "succeeded")) {
+        const timedOut = cascadeTimeout || (cascadeDiagnostic && patch.status === "failed");
+        if ((eligibilityFailed || timedOut) && (patch.status === "failed" || patch.status === "succeeded")) {
           // Drain any transcript writes between the result and process exit.
           follower.syncNow();
-          if (!sawSessionActivity) {
+          if (timedOut) {
+            // init and num_turns may describe an existing session. A timeout
+            // alone proves neither delivery nor that work has not started.
+            patch = {
+              ...patch,
+              status: "failed",
+              lastEvent: inputRecorded ? "agy_cascade_timeout" : AGY_UNCERTAIN,
+              error: inputRecorded
+                ? "AGY 执行引擎启动超时。会话已记录本轮指令，执行进度未知，请先核对结果。"
+                : "AGY 执行引擎启动超时，本轮指令送达状态不明。请核对上轮指令和执行结果后再提交。",
+            };
+          } else if (!sawSessionActivity) {
             patch = {
               ...patch,
               status: "failed",
@@ -159,6 +189,7 @@ export const agyRunner: Runner = {
         if (usage) h.onUsage?.(usage);
         if (ev.event === "result") {
           const result = fields(ev.result);
+          cascadeTimeout = result?.status === "ERROR" && result.error === CASCADE_TIMEOUT;
           if (result?.status === "SUCCESS" && typeof result.response === "string" && result.response.trim()) {
             hasResponse = true;
           }

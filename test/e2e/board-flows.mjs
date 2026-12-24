@@ -671,7 +671,36 @@ async function main() {
       ]);
       assert.ok(retry.url().endsWith(`/api/tasks/${retryTask.id}/continue`));
       await closeDetailIfOpen(page);
-      console.log("[e2e-board] E6 model picker, durable follow-ups, steer/delete and manual continue ok");
+      // A timeout after init is not proof of non-delivery. Review only edits the draft.
+      const previous = "表格默认按时间倒序";
+      const uncertain = makeTask({
+        id: "agy_uncertain", workspaceId: createdTodo.workspaceId, kind: "agy", status: "failed",
+        sessionId: "fixture-uncertain", lastEvent: "agy_prompt_uncertain", iteration: 2,
+        prompts: [{ iteration: 1, prompt: "检查列表" }, { iteration: 2, prompt: previous }],
+      });
+      uncertain.followups = [{ id: "pending", prompt: "下一项" }];
+      state.tasks.set(uncertain.id, uncertain);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const selector = `.card[data-id="${uncertain.id}"]`;
+      await page.waitForSelector(selector);
+      await page.click(selector);
+      await page.waitForSelector("#agy-delivery-warning:not([hidden])");
+      await page.click("#continue-btn");
+      await page.waitForSelector("#continue-error:not([hidden])");
+      await page.type("#continue-prompt", "先检查是否已完成");
+      await page.click("#review-agy-prompt");
+      await page.click("#review-agy-prompt");
+      const reviewed = `${previous}\n\n先检查是否已完成`;
+      assert.equal(await page.$eval("#continue-prompt", el => el.value), reviewed);
+      assert.equal(uncertain.iteration, 2);
+      assert.equal(uncertain.followups.length, 1);
+      const [confirmed] = await Promise.all([
+        page.waitForRequest(req => req.method() === "POST" && req.url().endsWith(`/${uncertain.id}/continue`)),
+        page.click("#continue-btn"),
+      ]);
+      assert.equal(JSON.parse(confirmed.postData()).prompt, reviewed);
+      await closeDetailIfOpen(page);
+      console.log("[e2e-board] E6 model picker, durable follow-ups, AGY delivery checks and manual continue ok");
     }
 
     // E7: sidebar counts group every status and follow SSE across workspaces.
